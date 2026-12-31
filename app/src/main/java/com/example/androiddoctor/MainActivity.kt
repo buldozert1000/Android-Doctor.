@@ -1,3 +1,4 @@
+
 package com.example.androiddoctor
 
 import android.app.ActivityManager
@@ -86,6 +87,111 @@ data class NetworkSpeedData(
     val mobileDownloaded: Long = -1,
     val wifiDownloaded: Long = -1
 )
+
+data class VirusScanResult(
+    val checked: Int = 0,
+    val suspicious: List<String> = emptyList(),
+    val unknownSources: List<String> = emptyList(),
+    val completed: Boolean = false,
+    val error: String? = null
+)
+
+private fun scanInstalledApps(context: Context): VirusScanResult {
+    val pm = context.packageManager
+
+    return try {
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+
+        val apps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(
+                intent,
+                android.content.pm.PackageManager.ResolveInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(intent, 0)
+        }
+
+        val checkedPackages =
+            apps.map { it.activityInfo.packageName }.distinct()
+
+        val suspicious = mutableListOf<String>()
+        val unknownSources = mutableListOf<String>()
+
+        val riskyPermissions = setOf(
+            "android.permission.REQUEST_INSTALL_PACKAGES",
+            "android.permission.SYSTEM_ALERT_WINDOW",
+            "android.permission.READ_SMS",
+            "android.permission.RECEIVE_SMS",
+            "android.permission.SEND_SMS",
+            "android.permission.READ_CALL_LOG",
+            "android.permission.WRITE_CALL_LOG",
+            "android.permission.RECORD_AUDIO"
+        )
+
+        for (packageName in checkedPackages) {
+            try {
+                val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(
+                        packageName,
+                        android.content.pm.PackageManager.PackageInfoFlags.of(
+                            android.content.pm.PackageManager.GET_PERMISSIONS.toLong()
+                        )
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(
+                        packageName,
+                        android.content.pm.PackageManager.GET_PERMISSIONS
+                    )
+                }
+
+                val appName = packageInfo.applicationInfo
+                    ?.loadLabel(pm)?.toString() ?: packageName
+
+                val permissions =
+                    packageInfo.requestedPermissions?.toSet() ?: emptySet()
+
+                val found = permissions.intersect(riskyPermissions)
+
+                if (found.isNotEmpty()) {
+                    suspicious.add(
+                        "$appName — запрашивает чувствительные разрешения"
+                    )
+                }
+
+                val isSystem = packageInfo.applicationInfo?.let {
+                    (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                } ?: false
+
+                if (!isSystem && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val installer = pm.getInstallSourceInfo(packageName)
+                        .installingPackageName
+
+                    if (installer == null) {
+                        unknownSources.add(appName)
+                    }
+                }
+            } catch (_: Exception) {
+                // Отдельное приложение могло быть недоступно.
+            }
+        }
+
+        VirusScanResult(
+            checked = checkedPackages.size,
+            suspicious = suspicious,
+            unknownSources = unknownSources,
+            completed = true
+        )
+    } catch (e: Exception) {
+        VirusScanResult(
+            completed = false,
+            error = "Не удалось получить список приложений"
+        )
+    }
+}
 
 private fun formatBytes(bytes: Long): String {
     val gb = bytes / 1024.0 / 1024.0 / 1024.0
@@ -461,6 +567,10 @@ fun DoctorScreen() {
 
         Spacer(Modifier.height(12.dp))
 
+        VirusScanCard()
+
+        Spacer(Modifier.height(12.dp))
+
         InfoCard(
             title = "Время работы",
             value = data.uptime,
@@ -648,6 +758,152 @@ fun MemoryCleanupCard(
                 fontSize = 11.sp,
                 color = SecondaryText
             )
+        }
+    }
+}
+
+@Composable
+fun VirusScanCard() {
+    val context = LocalContext.current
+
+    var scanning by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf(VirusScanResult()) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = CardColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.Security,
+                    contentDescription = null,
+                    tint = GreenColor,
+                    modifier = Modifier.size(28.dp)
+                )
+
+                Spacer(Modifier.width(14.dp))
+
+                Text(
+                    "Проверка на вирусы",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextColor
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                "Проверка приложений и потенциально опасных разрешений",
+                fontSize = 13.sp,
+                color = SecondaryText
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            Button(
+                onClick = {
+                    scanning = true
+                    result = scanInstalledApps(context)
+                    scanning = false
+                },
+                enabled = !scanning,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = BlueColor
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    Icons.Default.Security,
+                    contentDescription = null
+                )
+
+                Spacer(Modifier.width(8.dp))
+
+                Text(
+                    if (scanning) "Проверка..." else "Начать проверку"
+                )
+            }
+
+            if (result.completed) {
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    "Проверено приложений: ${result.checked}",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextColor
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                if (result.suspicious.isEmpty() &&
+                    result.unknownSources.isEmpty()
+                ) {
+                    Text(
+                        "Подозрительных признаков не обнаружено.",
+                        fontSize = 13.sp,
+                        color = GreenColor
+                    )
+                } else {
+                    if (result.suspicious.isNotEmpty()) {
+                        Text(
+                            "Приложения с чувствительными разрешениями:",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = YellowColor
+                        )
+
+                        result.suspicious.forEach {
+                            Text(
+                                "• $it",
+                                fontSize = 12.sp,
+                                color = TextColor
+                            )
+                        }
+                    }
+
+                    if (result.unknownSources.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+
+                        Text(
+                            "Неизвестный источник установки:",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = YellowColor
+                        )
+
+                        result.unknownSources.forEach {
+                            Text(
+                                "• $it",
+                                fontSize = 12.sp,
+                                color = TextColor
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                Text(
+                    "Наличие таких признаков не означает, что приложение заражено. Это не полноценный антивирус.",
+                    fontSize = 11.sp,
+                    color = SecondaryText
+                )
+            } else if (result.error != null) {
+                Spacer(Modifier.height(10.dp))
+
+                Text(
+                    result.error ?: "",
+                    fontSize = 12.sp,
+                    color = RedColor
+                )
+            }
         }
     }
 }
