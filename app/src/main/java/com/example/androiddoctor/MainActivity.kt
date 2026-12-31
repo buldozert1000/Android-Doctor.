@@ -12,398 +12,316 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
-
-private val Blue = Color(0xFF3478F6)
-private val Background = Color(0xFFF5F7FB)
-private val Ink = Color(0xFF202B3C)
-private val Muted = Color(0xFF7C8798)
-private val Green = Color(0xFF20A875)
-private val Orange = Color(0xFFE99A25)
-private val Red = Color(0xFFE05252)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(
-                colorScheme = lightColorScheme(
-                    primary = Blue,
-                    background = Background,
-                    surface = Color.White,
-                    onBackground = Ink,
-                    onSurface = Ink
-                )
-            ) {
-                DoctorScreen(this)
+            MaterialTheme {
+                DoctorScreen()
             }
         }
     }
 }
 
-@Composable
-fun DoctorScreen(context: Context) {
-    var refresh by remember { mutableIntStateOf(0) }
+data class DiagnosticResult(
+    val ramUsed: Double,
+    val storageFree: Double,
+    val storageTotal: Double,
+    val battery: Int,
+    val problems: List<String>,
+    val reasons: List<String>
+)
 
-    val manager = context.getSystemService(
-        Context.ACTIVITY_SERVICE
-    ) as ActivityManager
+fun runDiagnostic(context: Context): DiagnosticResult {
+    val problems = mutableListOf<String>()
+    val reasons = mutableListOf<String>()
 
-    val memory = ActivityManager.MemoryInfo()
-    manager.getMemoryInfo(memory)
+    // Проверка оперативной памяти
+    val activityManager =
+        context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
 
-    val totalRam = memory.totalMem / 1073741824.0
-    val freeRam = memory.availMem / 1073741824.0
-    val usedRam = (totalRam - freeRam).coerceAtLeast(0.0)
+    val memoryInfo = ActivityManager.MemoryInfo()
+    activityManager.getMemoryInfo(memoryInfo)
 
-    val ramPercent = if (totalRam > 0) {
-        (usedRam / totalRam * 100).toInt()
-    } else 0
+    val ramUsed = if (memoryInfo.totalMem > 0) {
+        ((memoryInfo.totalMem - memoryInfo.availMem).toDouble() /
+                memoryInfo.totalMem.toDouble()) * 100
+    } else {
+        0.0
+    }
 
+    if (ramUsed >= 90) {
+        problems.add("Высокая загрузка оперативной памяти")
+        reasons.add(
+            "Используется ${ramUsed.toInt()}% оперативной памяти. " +
+            "Это может вызывать замедление переключения между приложениями."
+        )
+    }
+
+    // Проверка накопителя
     val stat = StatFs(Environment.getDataDirectory().path)
-    val totalStorage = stat.totalBytes / 1073741824.0
-    val freeStorage = stat.availableBytes / 1073741824.0
+    val storageTotal = stat.totalBytes.toDouble()
+    val storageFree = stat.availableBytes.toDouble()
 
-    val storagePercent = if (totalStorage > 0) {
-        (freeStorage / totalStorage * 100).toInt()
-    } else 0
+    val freePercent = if (storageTotal > 0) {
+        storageFree / storageTotal * 100
+    } else {
+        100.0
+    }
 
-    val batteryManager = context.getSystemService(
-        Context.BATTERY_SERVICE
-    ) as BatteryManager
+    if (freePercent < 10) {
+        problems.add("Мало свободного места")
+        reasons.add(
+            "Свободно только ${freePercent.toInt()}% накопителя. " +
+            "Недостаток места может мешать нормальной работе системы."
+        )
+    }
+
+    // Проверка батареи
+    val batteryManager =
+        context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
 
     val battery = batteryManager.getIntProperty(
         BatteryManager.BATTERY_PROPERTY_CAPACITY
-    ).coerceIn(0, 100)
+    )
 
-    val problems = mutableListOf<String>()
-
-    if (ramPercent >= 90) {
-        problems.add("Высокое использование оперативной памяти.")
+    if (battery in 0..15) {
+        problems.add("Низкий заряд батареи")
+        reasons.add(
+            "Заряд батареи составляет $battery%. " +
+            "При низком заряде энергосбережение может ограничивать производительность."
+        )
     }
 
-    if (storagePercent < 10) {
-        problems.add("Мало свободного места в накопителе.")
+    if (problems.isEmpty()) {
+        reasons.add(
+            "Критичных отклонений по проверенным показателям не обнаружено. " +
+            "Это не исключает другие причины замедления работы."
+        )
     }
 
-    if (battery <= 15) {
-        problems.add("Низкий уровень заряда батареи.")
+    return DiagnosticResult(
+        ramUsed = ramUsed,
+        storageFree = storageFree,
+        storageTotal = storageTotal,
+        battery = battery,
+        problems = problems,
+        reasons = reasons
+    )
+}
+
+fun formatGb(bytes: Double): String {
+    return String.format(
+        Locale.getDefault(),
+        "%.1f ГБ",
+        bytes / (1024.0 * 1024.0 * 1024.0)
+    )
+}
+
+@Composable
+fun DoctorScreen() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    var result by remember {
+        mutableStateOf<DiagnosticResult?>(null)
     }
 
-    val status = when {
-        problems.isNotEmpty() -> "Есть замечания"
-        else -> "Критичных замечаний не найдено"
-    }
-
-    val statusColor = if (problems.isNotEmpty()) Orange else Green
+    val current = result
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(20.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                Icons.Filled.HealthAndSafety,
-                null,
-                tint = Blue,
-                modifier = Modifier.size(30.dp)
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "Android Doctor",
-                fontSize = 23.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink
-            )
-        }
+        Text(
+            text = "Android Doctor",
+            fontSize = 28.sp,
+            color = Color(0xFF1769AA)
+        )
 
-        Text("Диагностика устройства", color = Muted)
-
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = Color.White
-            ),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                Modifier.padding(18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Filled.Smartphone,
-                    null,
-                    tint = Blue,
-                    modifier = Modifier.size(38.dp)
-                )
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text(
-                        "${Build.MANUFACTURER} ${Build.MODEL}",
-                        color = Ink,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp
-                    )
-                    Text(
-                        "Android ${Build.VERSION.RELEASE}",
-                        color = Muted,
-                        fontSize = 13.sp
-                    )
-                }
-            }
-        }
+        Spacer(modifier = Modifier.height(6.dp))
 
         Text(
-            "Результат диагностики",
-            color = Ink,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
+            text = "Диагностика устройства",
+            fontSize = 16.sp,
+            color = Color.Gray
         )
 
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = Color.White
-            ),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                Modifier.padding(18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    if (problems.isEmpty())
-                        Icons.Filled.CheckCircle
-                    else Icons.Filled.Warning,
-                    null,
-                    tint = statusColor,
-                    modifier = Modifier.size(32.dp)
-                )
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(
-                        status,
-                        color = statusColor,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "Проверка №$refresh",
-                        color = Muted,
-                        fontSize = 12.sp
-                    )
-                }
-            }
-        }
-
-        Text(
-            "Показатели",
-            color = Ink,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        MetricCard(
-            Icons.Filled.Memory,
-            "Оперативная память",
-            String.format(
-                Locale.getDefault(),
-                "%.1f / %.1f GB",
-                usedRam,
-                totalRam
-            ),
-            ramPercent / 100f,
-            Blue
-        )
-
-        MetricCard(
-            Icons.Filled.Storage,
-            "Свободное место",
-            String.format(
-                Locale.getDefault(),
-                "%.1f GB свободно",
-                freeStorage
-            ),
-            1f - storagePercent / 100f,
-            Green
-        )
-
-        MetricCard(
-            Icons.Filled.BatteryFull,
-            "Заряд батареи",
-            "$battery%",
-            battery / 100f,
-            Green
-        )
+        Spacer(modifier = Modifier.height(24.dp))
 
         InfoCard(
-            Icons.Filled.Memory,
-            "Процессор",
-            "${Runtime.getRuntime().availableProcessors()} доступных ядер"
+            title = "Устройство",
+            value = "${Build.MANUFACTURER} ${Build.MODEL}"
         )
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         InfoCard(
-            Icons.Filled.Settings,
-            "Архитектура",
-            Build.SUPPORTED_ABIS.firstOrNull() ?: "Нет данных"
+            title = "Версия Android",
+            value = Build.VERSION.RELEASE
         )
 
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = Color.White
-            ),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    "Рекомендации",
-                    color = Ink,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp
-                )
-
-                if (problems.isEmpty()) {
-                    Text(
-                        "Основные показатели в норме. Продолжайте следить за состоянием устройства.",
-                        color = Green
-                    )
-                } else {
-                    problems.forEach { problem ->
-                        Row(verticalAlignment = Alignment.Top) {
-                            Icon(
-                                Icons.Filled.Info,
-                                null,
-                                tint = Orange,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(problem, color = Ink)
-                        }
-                    }
-                }
-
-                Text(
-                    "Это базовая проверка доступных системных показателей, а не полная аппаратная диагностика.",
-                    color = Muted,
-                    fontSize = 12.sp
-                )
-            }
-        }
+        Spacer(modifier = Modifier.height(20.dp))
 
         Button(
-            onClick = { refresh++ },
+            onClick = {
+                result = runDiagnostic(context)
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp),
-            shape = RoundedCornerShape(15.dp)
+                .height(54.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF1769AA)
+            )
         ) {
-            Icon(Icons.Filled.Refresh, null)
-            Spacer(Modifier.width(8.dp))
+            Text("ПРОВЕРИТЬ УСТРОЙСТВО", fontSize = 16.sp)
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        if (current != null) {
             Text(
-                "ПРОВЕРИТЬ УСТРОЙСТВО",
-                fontWeight = FontWeight.Bold
+                text = "Результаты проверки",
+                fontSize = 21.sp,
+                color = Color(0xFF222222)
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            MetricCard(
+                title = "Оперативная память",
+                value = "${current.ramUsed.toInt()}% используется"
+            )
+
+            MetricCard(
+                title = "Свободное место",
+                value = formatGb(current.storageFree) +
+                        " из " + formatGb(current.storageTotal)
+            )
+
+            MetricCard(
+                title = "Заряд батареи",
+                value = if (current.battery >= 0) {
+                    "${current.battery}%"
+                } else {
+                    "Нет данных"
+                }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            val hasProblems = current.problems.isNotEmpty()
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (hasProblems)
+                        Color(0xFFFFF3E0)
+                    else
+                        Color(0xFFE8F5E9)
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = if (hasProblems)
+                            "Есть замечания"
+                        else
+                            "Критичных замечаний не найдено",
+                        fontSize = 19.sp,
+                        color = if (hasProblems)
+                            Color(0xFFB45F06)
+                        else
+                            Color(0xFF287A3D)
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text(
+                        text = "Причина",
+                        fontSize = 18.sp,
+                        color = Color.DarkGray
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    current.reasons.forEachIndexed { index, reason ->
+                        if (current.problems.isNotEmpty()) {
+                            Text(
+                                text = "• ${current.problems[index]}",
+                                fontSize = 15.sp,
+                                color = Color(0xFF333333)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+
+                        Text(
+                            text = reason,
+                            fontSize = 14.sp,
+                            color = Color.DarkGray
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+                }
+            }
+        } else {
+            Text(
+                text = "Нажмите кнопку, чтобы начать диагностику.",
+                fontSize = 14.sp,
+                color = Color.Gray
             )
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Text(
+            text = "Android Doctor • Диагностика устройства",
+            fontSize = 12.sp,
+            color = Color.Gray
+        )
     }
 }
 
 @Composable
-fun MetricCard(
-    icon: ImageVector,
-    title: String,
-    value: String,
-    progress: Float,
-    color: Color
-) {
+fun InfoCard(title: String, value: String) {
     Card(
+        modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = Color.White
-        ),
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.fillMaxWidth()
+            containerColor = Color(0xFFF4F7FA)
+        )
     ) {
-        Column(
-            Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    icon,
-                    null,
-                    tint = color,
-                    modifier = Modifier.size(25.dp)
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    title,
-                    color = Ink,
-                    fontWeight = FontWeight.Medium
-                )
-                Spacer(Modifier.weight(1f))
-                Text(value, color = Muted, fontSize = 13.sp)
-            }
-
-            LinearProgressIndicator(
-                progress = { progress.coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp),
-                color = color,
-                trackColor = Background
-            )
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(title, fontSize = 13.sp, color = Color.Gray)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(value, fontSize = 17.sp, color = Color.DarkGray)
         }
     }
 }
 
 @Composable
-fun InfoCard(
-    icon: ImageVector,
-    title: String,
-    value: String
-) {
+fun MetricCard(title: String, value: String) {
     Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp),
         colors = CardDefaults.cardColors(
-            containerColor = Color.White
-        ),
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.fillMaxWidth()
+            containerColor = Color(0xFFF4F7FA)
+        )
     ) {
-        Row(
-            Modifier.padding(18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                icon,
-                null,
-                tint = Blue,
-                modifier = Modifier.size(27.dp)
-            )
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(title, color = Ink, fontWeight = FontWeight.Bold)
-                Text(value, color = Muted, fontSize = 13.sp)
-            }
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(title, fontSize = 14.sp, color = Color.Gray)
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(value, fontSize = 19.sp, color = Color(0xFF1769AA))
         }
     }
 }
