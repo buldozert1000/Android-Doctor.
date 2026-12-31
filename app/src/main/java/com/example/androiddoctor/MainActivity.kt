@@ -378,7 +378,7 @@ fun DoctorScreen() {
         InfoCard(
     title = "О приложении",
     value = "Android Doctor",
-    subtitle = "Версия 1.5\nДата обновления: 31.12.2026\nРазработчик: Dmitriy",
+    subtitle = "Версия 1.5\nДата обновления: 31.12.2026\nРазработчик: Dmitry Pakhomov\nТестировщик: Dmitry Zaytsev",
     icon = Icons.Default.Info,
     color = BlueColor
 )
