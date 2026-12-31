@@ -433,7 +433,6 @@ fun DoctorScreen() {
 
         Spacer(Modifier.height(12.dp))
 
-        // Новая карточка освобождения памяти
         MemoryCleanupCard(
             freeRam = data.ramFree,
             onClean = {
@@ -519,6 +518,7 @@ fun MemoryCleanupCard(
     onClean: () -> Unit
 ) {
     var message by remember { mutableStateOf("") }
+    val context = LocalContext.current
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -587,6 +587,32 @@ fun MemoryCleanupCard(
                 Text("Освободить память")
             }
 
+            Spacer(Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = {
+                    try {
+                        val intent = Intent(
+                            android.provider.Settings.ACTION_APPLICATION_SETTINGS
+                        )
+                        context.startActivity(intent)
+                    } catch (_: Exception) {
+                        message = "Не удалось открыть список приложений"
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    Icons.Default.Apps,
+                    contentDescription = null
+                )
+
+                Spacer(Modifier.width(8.dp))
+
+                Text("Показать приложения")
+            }
+
             if (message.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
 
@@ -600,7 +626,7 @@ fun MemoryCleanupCard(
             Spacer(Modifier.height(6.dp))
 
             Text(
-                "Android автоматически управляет памятью других приложений.",
+                "Android автоматически управляет памятью других приложений. Информация об использовании RAM доступна не для всех приложений.",
                 fontSize = 11.sp,
                 color = SecondaryText
             )
