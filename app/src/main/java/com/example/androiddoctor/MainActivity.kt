@@ -3,13 +3,17 @@ package com.example.androiddoctor
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.os.StatFs
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -37,6 +41,7 @@ private val DarkText = Color(0xFF172B4D)
 private val GrayText = Color(0xFF718096)
 private val Green = Color(0xFF16A36A)
 private val Orange = Color(0xFFE69A32)
+private val Red = Color(0xFFD64545)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,7 +64,12 @@ data class DiagnosticResult(
     val storageTotal: Double,
     val storageFreePercent: Int,
     val battery: Int,
+    val batteryTemperature: Float,
     val architecture: String,
+    val cpuCores: Int,
+    val uptime: Long,
+    val thermalStatus: Int,
+    val thermalText: String,
     val vpnEnabled: Boolean,
     val problems: List<Pair<String, String>>
 )
@@ -81,9 +91,7 @@ fun runDiagnostic(context: Context): DiagnosticResult {
 
     val ramUsed = if (ramTotal > 0) {
         (ramUsedBytes * 100.0 / ramTotal).toInt()
-    } else {
-        0
-    }
+    } else 0
 
     if (ramUsed >= 90) {
         problems.add(
@@ -101,9 +109,7 @@ fun runDiagnostic(context: Context): DiagnosticResult {
 
     val freePercent = if (storageTotal > 0) {
         (storageFree * 100.0 / storageTotal).toInt()
-    } else {
-        100
-    }
+    } else 100
 
     if (freePercent < 10) {
         problems.add(
@@ -130,6 +136,83 @@ fun runDiagnostic(context: Context): DiagnosticResult {
         )
     }
 
+    // Температура батареи
+    val batteryIntent = context.registerReceiver(
+        null,
+        IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+    )
+
+    val temperatureRaw = batteryIntent?.getIntExtra(
+        BatteryManager.EXTRA_TEMPERATURE, -1
+    ) ?: -1
+
+    val batteryTemperature = if (temperatureRaw >= 0) {
+        temperatureRaw / 10f
+    } else {
+        -1f
+    }
+
+    if (batteryTemperature >= 50f) {
+        problems.add(
+            "Критически высокая температура батареи" to
+                "Температура батареи ${batteryTemperature}°C. " +
+                "Прекратите нагрузку на устройство и дайте ему остыть."
+        )
+    } else if (batteryTemperature >= 45f) {
+        problems.add(
+            "Повышенная температура батареи" to
+                "Температура батареи ${batteryTemperature}°C. " +
+                "Нагрев может сопровождаться снижением производительности."
+        )
+    }
+
+    // Тепловой статус Android
+    val powerManager = context.getSystemService(
+        Context.POWER_SERVICE
+    ) as PowerManager
+
+    val thermalStatus = if (Build.VERSION.SDK_INT >= 29) {
+        powerManager.currentThermalStatus
+    } else {
+        -1
+    }
+
+    val thermalText = when (thermalStatus) {
+        PowerManager.THERMAL_STATUS_NONE -> "Нормальный"
+        PowerManager.THERMAL_STATUS_LIGHT -> "Небольшой нагрев"
+        PowerManager.THERMAL_STATUS_MODERATE -> "Умеренный нагрев"
+        PowerManager.THERMAL_STATUS_SEVERE -> "Высокий нагрев"
+        PowerManager.THERMAL_STATUS_CRITICAL -> "Критический нагрев"
+        PowerManager.THERMAL_STATUS_EMERGENCY -> "Аварийный нагрев"
+        PowerManager.THERMAL_STATUS_SHUTDOWN -> "Угроза отключения"
+        else -> "Нет данных"
+    }
+
+    if (thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
+        problems.add(
+            "Высокий тепловой статус устройства" to
+                "Android сообщает о сильном нагреве. " +
+                "Система может ограничивать производительность процессора."
+        )
+    } else if (
+        thermalStatus == PowerManager.THERMAL_STATUS_MODERATE
+    ) {
+        problems.add(
+            "Умеренный нагрев устройства" to
+                "Система обнаружила повышенную тепловую нагрузку. " +
+                "Следите за температурой устройства."
+        )
+    }
+
+    // Процессор
+    val architecture = Build.SUPPORTED_ABIS.firstOrNull()
+        ?: "Неизвестно"
+
+    val cpuCores = Runtime.getRuntime().availableProcessors()
+
+    // Время после перезагрузки
+    val uptime = SystemClock.elapsedRealtime()
+
     // VPN
     val connectivityManager = context.getSystemService(
         Context.CONNECTIVITY_SERVICE
@@ -144,8 +227,6 @@ fun runDiagnostic(context: Context): DiagnosticResult {
         NetworkCapabilities.TRANSPORT_VPN
     ) == true
 
-    val architecture = Build.SUPPORTED_ABIS.firstOrNull() ?: "Неизвестно"
-
     return DiagnosticResult(
         ramUsed = ramUsed,
         ramUsedBytes = ramUsedBytes,
@@ -156,7 +237,12 @@ fun runDiagnostic(context: Context): DiagnosticResult {
         storageTotal = storageTotal,
         storageFreePercent = freePercent,
         battery = battery,
+        batteryTemperature = batteryTemperature,
         architecture = architecture,
+        cpuCores = cpuCores,
+        uptime = uptime,
+        thermalStatus = thermalStatus,
+        thermalText = thermalText,
         vpnEnabled = vpnEnabled,
         problems = problems
     )
@@ -168,6 +254,19 @@ fun formatGb(bytes: Double): String {
         "%.1f ГБ",
         bytes / (1024.0 * 1024.0 * 1024.0)
     )
+}
+
+fun formatUptime(milliseconds: Long): String {
+    val totalMinutes = milliseconds / 60000
+    val days = totalMinutes / 1440
+    val hours = (totalMinutes % 1440) / 60
+    val minutes = totalMinutes % 60
+
+    return if (days > 0) {
+        "$days д. $hours ч. $minutes мин."
+    } else {
+        "$hours ч. $minutes мин."
+    }
 }
 
 @Composable
@@ -349,9 +448,85 @@ fun DoctorScreen() {
                     icon = Icons.Outlined.DeveloperBoard,
                     title = "Процессор",
                     value = data?.architecture?.substringBefore("-") ?: "--",
-                    subtitle = "Архитектура",
+                    subtitle = data?.let {
+                        "${it.cpuCores} доступных ядер"
+                    } ?: "Количество ядер",
                     iconColor = Blue
                 )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Температура батареи и тепловой статус
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MetricCard(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Outlined.Thermostat,
+                    title = "Температура батареи",
+                    value = data?.let {
+                        if (it.batteryTemperature >= 0)
+                            String.format(
+                                Locale.getDefault(),
+                                "%.1f °C",
+                                it.batteryTemperature
+                            )
+                        else "--"
+                    } ?: "--",
+                    subtitle = "Датчик батареи",
+                    iconColor = Orange
+                )
+
+                MetricCard(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Outlined.DeviceThermostat,
+                    title = "Нагрев системы",
+                    value = data?.thermalText ?: "--",
+                    subtitle = "Тепловой статус Android",
+                    iconColor = Orange
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Время работы
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = Color.White
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Outlined.AccessTime,
+                        contentDescription = null,
+                        tint = Blue,
+                        modifier = Modifier.size(28.dp)
+                    )
+
+                    Spacer(Modifier.width(12.dp))
+
+                    Column {
+                        Text(
+                            "Время работы после перезагрузки",
+                            fontSize = 13.sp,
+                            color = GrayText
+                        )
+                        Text(
+                            data?.let {
+                                formatUptime(it.uptime)
+                            } ?: "--",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DarkText
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(10.dp))
@@ -380,11 +555,7 @@ fun DoctorScreen() {
                     Spacer(Modifier.width(12.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "VPN",
-                            fontSize = 14.sp,
-                            color = GrayText
-                        )
+                        Text("VPN", fontSize = 14.sp, color = GrayText)
                         Text(
                             when {
                                 data == null -> "Ожидание проверки"
