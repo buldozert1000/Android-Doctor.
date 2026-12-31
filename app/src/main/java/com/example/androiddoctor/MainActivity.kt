@@ -333,13 +333,13 @@ fun DoctorScreen() {
         Spacer(Modifier.height(12.dp))
 
         InfoCard(
-            title = "VPN",
-            value = if (data.vpn) "Включён" else "Отключён",
-            subtitle = if (data.vpn) "VPN-соединение активно"
-            else "VPN-соединение не обнаружено",
-            icon = Icons.Default.VpnKey,
-            color = if (data.vpn) GreenColor else GrayColor
-        )
+    title = "VPN",
+    value = if (data.vpn) "Включён" else "Отключён",
+    subtitle = if (data.vpn) "VPN-соединение активно"
+    else "VPN-соединение не обнаружено",
+    icon = Icons.Default.VpnKey,
+    color = if (data.vpn) Color(0xFF20A464) else Color(0xFFDCE1E8)
+)
 
         Spacer(Modifier.height(18.dp))
 
@@ -376,12 +376,12 @@ fun DoctorScreen() {
         Spacer(Modifier.height(18.dp))
 
         InfoCard(
-            title = "О приложении",
-            value = "Android Doctor",
-            subtitle = "Версия 1.5\nРазработчик: Dmitriy",
-            icon = Icons.Default.Info,
-            color = BlueColor
-        )
+    title = "О приложении",
+    value = "Android Doctor",
+    subtitle = "Версия 1.5\nДата обновления: 31.12.2026\nРазработчик: Dmitriy",
+    icon = Icons.Default.Info,
+    color = BlueColor
+)
 
         Spacer(Modifier.height(20.dp))
     }
