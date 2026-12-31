@@ -77,7 +77,6 @@ data class DiagnosticResult(
 fun runDiagnostic(context: Context): DiagnosticResult {
     val problems = mutableListOf<Pair<String, String>>()
 
-    // Оперативная память
     val manager = context.getSystemService(
         Context.ACTIVITY_SERVICE
     ) as ActivityManager
@@ -101,7 +100,6 @@ fun runDiagnostic(context: Context): DiagnosticResult {
         )
     }
 
-    // Накопитель
     val stat = StatFs(Environment.getDataDirectory().path)
     val storageTotal = stat.totalBytes.toDouble()
     val storageFree = stat.availableBytes.toDouble()
@@ -119,7 +117,6 @@ fun runDiagnostic(context: Context): DiagnosticResult {
         )
     }
 
-    // Батарея
     val batteryManager = context.getSystemService(
         Context.BATTERY_SERVICE
     ) as BatteryManager
@@ -136,7 +133,6 @@ fun runDiagnostic(context: Context): DiagnosticResult {
         )
     }
 
-    // Температура батареи
     val batteryIntent = context.registerReceiver(
         null,
         IntentFilter(Intent.ACTION_BATTERY_CHANGED)
@@ -166,7 +162,6 @@ fun runDiagnostic(context: Context): DiagnosticResult {
         )
     }
 
-    // Тепловой статус Android
     val powerManager = context.getSystemService(
         Context.POWER_SERVICE
     ) as PowerManager
@@ -204,16 +199,12 @@ fun runDiagnostic(context: Context): DiagnosticResult {
         )
     }
 
-    // Процессор
     val architecture = Build.SUPPORTED_ABIS.firstOrNull()
         ?: "Неизвестно"
 
     val cpuCores = Runtime.getRuntime().availableProcessors()
-
-    // Время после перезагрузки
     val uptime = SystemClock.elapsedRealtime()
 
-    // VPN
     val connectivityManager = context.getSystemService(
         Context.CONNECTIVITY_SERVICE
     ) as ConnectivityManager
@@ -290,7 +281,6 @@ fun DoctorScreen() {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 22.dp)
         ) {
-            // Заголовок
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -330,7 +320,6 @@ fun DoctorScreen() {
 
             Spacer(Modifier.height(24.dp))
 
-            // Общее состояние
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -399,7 +388,6 @@ fun DoctorScreen() {
 
             Spacer(Modifier.height(10.dp))
 
-            // RAM и накопитель
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricCard(
                     modifier = Modifier.weight(1f),
@@ -430,7 +418,6 @@ fun DoctorScreen() {
 
             Spacer(Modifier.height(10.dp))
 
-            // Батарея и процессор
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricCard(
                     modifier = Modifier.weight(1f),
@@ -457,7 +444,6 @@ fun DoctorScreen() {
 
             Spacer(Modifier.height(10.dp))
 
-            // Температура батареи и тепловой статус
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricCard(
                     modifier = Modifier.weight(1f),
@@ -488,7 +474,6 @@ fun DoctorScreen() {
 
             Spacer(Modifier.height(10.dp))
 
-            // Время работы
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -531,7 +516,6 @@ fun DoctorScreen() {
 
             Spacer(Modifier.height(10.dp))
 
-            // VPN
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -581,7 +565,6 @@ fun DoctorScreen() {
 
             Spacer(Modifier.height(22.dp))
 
-            // Кнопка проверки
             Button(
                 onClick = {
                     result = runDiagnostic(context)
@@ -608,7 +591,6 @@ fun DoctorScreen() {
 
             Spacer(Modifier.height(20.dp))
 
-            // Результат
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -692,6 +674,69 @@ fun DoctorScreen() {
                 }
             }
 
+            Spacer(Modifier.height(18.dp))
+
+            // О приложении
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = Color.White
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = Blue,
+                            modifier = Modifier.size(26.dp)
+                        )
+
+                        Spacer(Modifier.width(10.dp))
+
+                        Text(
+                            "О приложении",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DarkText
+                        )
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    AboutRow(
+                        title = "Название",
+                        value = "Android Doctor"
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    AboutRow(
+                        title = "Версия приложения",
+                        value = "1.3"
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    AboutRow(
+                        title = "Дата обновления",
+                        value = "31.12.2026"
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    AboutRow(
+                        title = "Создатель",
+                        value = "Dmitriy"
+                    )
+                }
+            }
+
             Spacer(Modifier.height(22.dp))
 
             Text(
@@ -701,6 +746,31 @@ fun DoctorScreen() {
                 color = GrayText
             )
         }
+    }
+}
+
+@Composable
+fun AboutRow(
+    title: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            title,
+            fontSize = 14.sp,
+            color = GrayText
+        )
+
+        Text(
+            value,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = DarkText
+        )
     }
 }
 
