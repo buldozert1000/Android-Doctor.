@@ -101,7 +101,8 @@ data class NetworkIpInfo(
     val wifiIp: String = "Определение...",
     val wifiCountry: String = "Определение...",
     val mobileIp: String = "Определение...",
-    val mobileCountry: String = "Определение..."
+    val mobileCountry: String = "Определение...",
+    val vpnCountry: String = "Определение..."
 )
 
 private fun formatBytes(bytes: Long): String {
@@ -264,6 +265,7 @@ private suspend fun readNetworkIpInfo(
     var wifiCountry = "Недоступно"
     var mobileIp = "Недоступно"
     var mobileCountry = "Недоступно"
+    var vpnCountry = "Недоступно"
 
     try {
         for (network in manager.allNetworks) {
@@ -276,7 +278,10 @@ private suspend fun readNetworkIpInfo(
             val isMobile =
                 capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
 
-            if (!isWifi && !isMobile) continue
+            val isVpn =
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+
+            if (!isWifi && !isMobile && !isVpn) continue
 
             val result = getPublicIp(network)
 
@@ -289,6 +294,10 @@ private suspend fun readNetworkIpInfo(
                 mobileIp = result.first
                 mobileCountry = result.second
             }
+
+            if (isVpn) {
+                vpnCountry = result.second
+            }
         }
     } catch (_: Exception) {
     }
@@ -297,7 +306,8 @@ private suspend fun readNetworkIpInfo(
         wifiIp = wifiIp,
         wifiCountry = wifiCountry,
         mobileIp = mobileIp,
-        mobileCountry = mobileCountry
+        mobileCountry = mobileCountry,
+        vpnCountry = vpnCountry
     )
 }
 
@@ -605,8 +615,11 @@ fun DoctorScreen() {
         InfoCard(
             title = "VPN",
             value = if (data.vpn) "Включён" else "Отключён",
-            subtitle = if (data.vpn) "VPN-соединение активно"
-            else "VPN-соединение не обнаружено",
+            subtitle = if (data.vpn) {
+                "VPN-соединение активно\nСтрана VPN: ${networkIp.vpnCountry}"
+            } else {
+                "VPN-соединение не обнаружено"
+            },
             icon = Icons.Default.VpnKey,
             color = if (data.vpn) GreenColor else GrayColor
         )
