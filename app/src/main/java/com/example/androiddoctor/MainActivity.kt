@@ -3,6 +3,8 @@ package com.example.androiddoctor
 
 import android.app.ActivityManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -49,18 +51,23 @@ class MainActivity : ComponentActivity() {
 
 data class DiagnosticResult(
     val ramUsed: Int,
+    val ramUsedBytes: Double,
+    val ramTotal: Double,
+    val ramFree: Double,
     val storageFree: Double,
+    val storageUsed: Double,
     val storageTotal: Double,
     val storageFreePercent: Int,
     val battery: Int,
     val architecture: String,
+    val vpnEnabled: Boolean,
     val problems: List<Pair<String, String>>
 )
 
 fun runDiagnostic(context: Context): DiagnosticResult {
     val problems = mutableListOf<Pair<String, String>>()
 
-    // RAM
+    // Оперативная память
     val manager = context.getSystemService(
         Context.ACTIVITY_SERVICE
     ) as ActivityManager
@@ -68,9 +75,12 @@ fun runDiagnostic(context: Context): DiagnosticResult {
     val memory = ActivityManager.MemoryInfo()
     manager.getMemoryInfo(memory)
 
-    val ramUsed = if (memory.totalMem > 0) {
-        ((memory.totalMem - memory.availMem) * 100.0 /
-                memory.totalMem).toInt()
+    val ramTotal = memory.totalMem.toDouble()
+    val ramFree = memory.availMem.toDouble()
+    val ramUsedBytes = (ramTotal - ramFree).coerceAtLeast(0.0)
+
+    val ramUsed = if (ramTotal > 0) {
+        (ramUsedBytes * 100.0 / ramTotal).toInt()
     } else {
         0
     }
@@ -83,13 +93,14 @@ fun runDiagnostic(context: Context): DiagnosticResult {
         )
     }
 
-    // Storage
+    // Накопитель
     val stat = StatFs(Environment.getDataDirectory().path)
-    val total = stat.totalBytes.toDouble()
-    val free = stat.availableBytes.toDouble()
+    val storageTotal = stat.totalBytes.toDouble()
+    val storageFree = stat.availableBytes.toDouble()
+    val storageUsed = (storageTotal - storageFree).coerceAtLeast(0.0)
 
-    val freePercent = if (total > 0) {
-        (free * 100.0 / total).toInt()
+    val freePercent = if (storageTotal > 0) {
+        (storageFree * 100.0 / storageTotal).toInt()
     } else {
         100
     }
@@ -102,7 +113,7 @@ fun runDiagnostic(context: Context): DiagnosticResult {
         )
     }
 
-    // Battery
+    // Батарея
     val batteryManager = context.getSystemService(
         Context.BATTERY_SERVICE
     ) as BatteryManager
@@ -119,15 +130,34 @@ fun runDiagnostic(context: Context): DiagnosticResult {
         )
     }
 
+    // VPN
+    val connectivityManager = context.getSystemService(
+        Context.CONNECTIVITY_SERVICE
+    ) as ConnectivityManager
+
+    val network = connectivityManager.activeNetwork
+    val capabilities = network?.let {
+        connectivityManager.getNetworkCapabilities(it)
+    }
+
+    val vpnEnabled = capabilities?.hasTransport(
+        NetworkCapabilities.TRANSPORT_VPN
+    ) == true
+
     val architecture = Build.SUPPORTED_ABIS.firstOrNull() ?: "Неизвестно"
 
     return DiagnosticResult(
         ramUsed = ramUsed,
-        storageFree = free,
-        storageTotal = total,
+        ramUsedBytes = ramUsedBytes,
+        ramTotal = ramTotal,
+        ramFree = ramFree,
+        storageFree = storageFree,
+        storageUsed = storageUsed,
+        storageTotal = storageTotal,
         storageFreePercent = freePercent,
         battery = battery,
         architecture = architecture,
+        vpnEnabled = vpnEnabled,
         problems = problems
     )
 }
@@ -143,6 +173,7 @@ fun formatGb(bytes: Double): String {
 @Composable
 fun DoctorScreen() {
     val context = LocalContext.current
+
     var result by remember {
         mutableStateOf<DiagnosticResult?>(null)
     }
@@ -160,7 +191,7 @@ fun DoctorScreen() {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 22.dp)
         ) {
-            // Header
+            // Заголовок
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -200,7 +231,7 @@ fun DoctorScreen() {
 
             Spacer(Modifier.height(24.dp))
 
-            // General status
+            // Общее состояние
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -219,9 +250,7 @@ fun DoctorScreen() {
 
                     Spacer(Modifier.height(12.dp))
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             if (data == null) Icons.Outlined.Shield
                             else if (hasProblems) Icons.Outlined.WarningAmber
@@ -235,7 +264,7 @@ fun DoctorScreen() {
                         Spacer(Modifier.width(10.dp))
 
                         Text(
-                            text = when {
+                            when {
                                 data == null -> "Ожидание проверки"
                                 hasProblems -> "Обнаружены замечания"
                                 else -> "Критичных замечаний нет"
@@ -261,7 +290,6 @@ fun DoctorScreen() {
 
             Spacer(Modifier.height(18.dp))
 
-            // Metrics
             Text(
                 "СОСТОЯНИЕ КОМПОНЕНТОВ",
                 fontSize = 12.sp,
@@ -272,13 +300,18 @@ fun DoctorScreen() {
 
             Spacer(Modifier.height(10.dp))
 
+            // RAM и накопитель
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricCard(
                     modifier = Modifier.weight(1f),
                     icon = Icons.Outlined.Memory,
                     title = "Оперативная память",
-                    value = data?.let { "${it.ramUsed}%" } ?: "--",
-                    subtitle = "Используется",
+                    value = data?.let {
+                        "${formatGb(it.ramUsedBytes)} / ${formatGb(it.ramTotal)}"
+                    } ?: "--",
+                    subtitle = data?.let {
+                        "Занято / всего • свободно ${formatGb(it.ramFree)}"
+                    } ?: "Занято / всего",
                     iconColor = Blue
                 )
 
@@ -287,15 +320,18 @@ fun DoctorScreen() {
                     icon = Icons.Outlined.Storage,
                     title = "Накопитель",
                     value = data?.let {
-                        formatGb(it.storageFree)
+                        "${formatGb(it.storageFree)} / ${formatGb(it.storageTotal)}"
                     } ?: "--",
-                    subtitle = "Свободно",
+                    subtitle = data?.let {
+                        "Свободно / всего • занято ${formatGb(it.storageUsed)}"
+                    } ?: "Свободно / всего",
                     iconColor = Blue
                 )
             }
 
             Spacer(Modifier.height(10.dp))
 
+            // Батарея и процессор
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricCard(
                     modifier = Modifier.weight(1f),
@@ -312,16 +348,69 @@ fun DoctorScreen() {
                     modifier = Modifier.weight(1f),
                     icon = Icons.Outlined.DeveloperBoard,
                     title = "Процессор",
-                    value = data?.architecture?.substringBefore("-")
-                        ?: "--",
+                    value = data?.architecture?.substringBefore("-") ?: "--",
                     subtitle = "Архитектура",
                     iconColor = Blue
                 )
             }
 
+            Spacer(Modifier.height(10.dp))
+
+            // VPN
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = Color.White
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Outlined.VpnKey,
+                        contentDescription = null,
+                        tint = if (data?.vpnEnabled == true) Green else Blue,
+                        modifier = Modifier.size(28.dp)
+                    )
+
+                    Spacer(Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "VPN",
+                            fontSize = 14.sp,
+                            color = GrayText
+                        )
+                        Text(
+                            when {
+                                data == null -> "Ожидание проверки"
+                                data.vpnEnabled -> "Включён"
+                                else -> "Выключен"
+                            },
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DarkText
+                        )
+                    }
+
+                    if (data != null) {
+                        Text(
+                            if (data.vpnEnabled) "АКТИВЕН" else "НЕ АКТИВЕН",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (data.vpnEnabled) Green else GrayText
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.height(22.dp))
 
-            // Check button
+            // Кнопка проверки
             Button(
                 onClick = {
                     result = runDiagnostic(context)
@@ -348,7 +437,7 @@ fun DoctorScreen() {
 
             Spacer(Modifier.height(20.dp))
 
-            // Results
+            // Результат
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -404,9 +493,7 @@ fun DoctorScreen() {
                         }
                     } else {
                         data.problems.forEach { problem ->
-                            Row(
-                                verticalAlignment = Alignment.Top
-                            ) {
+                            Row(verticalAlignment = Alignment.Top) {
                                 Icon(
                                     Icons.Outlined.WarningAmber,
                                     contentDescription = null,
@@ -487,14 +574,14 @@ fun MetricCard(
 
             Text(
                 value,
-                fontSize = 23.sp,
+                fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
                 color = DarkText
             )
 
             Text(
                 subtitle,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 color = GrayText
             )
         }
