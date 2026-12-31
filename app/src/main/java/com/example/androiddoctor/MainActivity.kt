@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.TrafficStats
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -72,6 +73,19 @@ data class DeviceData(
     val thermal: String
 )
 
+data class NetworkSpeedData(
+    val mobileConnected: Boolean = false,
+    val wifiConnected: Boolean = false,
+    val mobileDownload: Double = 0.0,
+    val mobileUpload: Double = 0.0,
+    val wifiDownload: Double = 0.0,
+    val wifiUpload: Double = 0.0,
+    val mobileRx: Long = -1,
+    val mobileTx: Long = -1,
+    val totalRx: Long = -1,
+    val totalTx: Long = -1
+)
+
 private fun formatBytes(bytes: Long): String {
     val gb = bytes / 1024.0 / 1024.0 / 1024.0
     return if (gb >= 1) {
@@ -79,6 +93,95 @@ private fun formatBytes(bytes: Long): String {
     } else {
         String.format("%.0f МБ", bytes / 1024.0 / 1024.0)
     }
+}
+
+private fun formatSpeed(speed: Double): String {
+    return if (speed >= 1.0) {
+        String.format("%.2f Мбит/с", speed)
+    } else {
+        String.format("%.0f Кбит/с", speed * 1000)
+    }
+}
+
+private fun readNetworkSpeed(
+    context: Context,
+    previous: NetworkSpeedData
+): NetworkSpeedData {
+    val manager =
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+
+    var mobileConnected = false
+    var wifiConnected = false
+
+    try {
+        for (network in manager.allNetworks) {
+            val capabilities = manager.getNetworkCapabilities(network) ?: continue
+
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                mobileConnected = true
+            }
+
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                wifiConnected = true
+            }
+        }
+    } catch (_: Exception) {
+    }
+
+    val mobileRx = TrafficStats.getMobileRxBytes()
+    val mobileTx = TrafficStats.getMobileTxBytes()
+    val totalRx = TrafficStats.getTotalRxBytes()
+    val totalTx = TrafficStats.getTotalTxBytes()
+
+    fun calculateSpeed(current: Long, old: Long): Double {
+        if (current < 0 || old < 0 || current < old) return 0.0
+        return (current - old) * 8.0 / 1_000_000.0
+    }
+
+    val mobileDownload = if (previous.mobileRx >= 0) {
+        calculateSpeed(mobileRx, previous.mobileRx)
+    } else 0.0
+
+    val mobileUpload = if (previous.mobileTx >= 0) {
+        calculateSpeed(mobileTx, previous.mobileTx)
+    } else 0.0
+
+    val wifiRx = if (totalRx >= 0 && mobileRx >= 0) {
+        (totalRx - mobileRx).coerceAtLeast(0)
+    } else -1
+
+    val wifiTx = if (totalTx >= 0 && mobileTx >= 0) {
+        (totalTx - mobileTx).coerceAtLeast(0)
+    } else -1
+
+    val oldWifiRx = if (previous.totalRx >= 0 && previous.mobileRx >= 0) {
+        (previous.totalRx - previous.mobileRx).coerceAtLeast(0)
+    } else -1
+
+    val oldWifiTx = if (previous.totalTx >= 0 && previous.mobileTx >= 0) {
+        (previous.totalTx - previous.mobileTx).coerceAtLeast(0)
+    } else -1
+
+    val wifiDownload = if (oldWifiRx >= 0 && wifiRx >= 0) {
+        calculateSpeed(wifiRx, oldWifiRx)
+    } else 0.0
+
+    val wifiUpload = if (oldWifiTx >= 0 && wifiTx >= 0) {
+        calculateSpeed(wifiTx, oldWifiTx)
+    } else 0.0
+
+    return NetworkSpeedData(
+        mobileConnected = mobileConnected,
+        wifiConnected = wifiConnected,
+        mobileDownload = mobileDownload,
+        mobileUpload = mobileUpload,
+        wifiDownload = wifiDownload,
+        wifiUpload = wifiUpload,
+        mobileRx = mobileRx,
+        mobileTx = mobileTx,
+        totalRx = totalRx,
+        totalTx = totalTx
+    )
 }
 
 private fun readBattery(context: Context): Pair<Int, Float> {
@@ -173,11 +276,19 @@ fun DoctorScreen() {
     val context = LocalContext.current
     var data by remember { mutableStateOf(readDeviceData(context)) }
     var selectedScreen by remember { mutableStateOf("") }
+    var networkSpeed by remember { mutableStateOf(NetworkSpeedData()) }
 
     LaunchedEffect(Unit) {
         while (true) {
             data = readDeviceData(context)
             delay(3000)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            networkSpeed = readNetworkSpeed(context, networkSpeed)
+            delay(1000)
         }
     }
 
@@ -333,13 +444,17 @@ fun DoctorScreen() {
         Spacer(Modifier.height(12.dp))
 
         InfoCard(
-    title = "VPN",
-    value = if (data.vpn) "Включён" else "Отключён",
-    subtitle = if (data.vpn) "VPN-соединение активно"
-    else "VPN-соединение не обнаружено",
-    icon = Icons.Default.VpnKey,
-    color = if (data.vpn) Color(0xFF20A464) else Color(0xFFDCE1E8)
-)
+            title = "VPN",
+            value = if (data.vpn) "Включён" else "Отключён",
+            subtitle = if (data.vpn) "VPN-соединение активно"
+            else "VPN-соединение не обнаружено",
+            icon = Icons.Default.VpnKey,
+            color = if (data.vpn) GreenColor else GrayColor
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        NetworkSpeedCard(data = networkSpeed)
 
         Spacer(Modifier.height(18.dp))
 
@@ -376,14 +491,131 @@ fun DoctorScreen() {
         Spacer(Modifier.height(18.dp))
 
         InfoCard(
-    title = "О приложении",
-    value = "Android Doctor",
-    subtitle = "Версия 1.5\nДата обновления: 31.12.2026\nРазработчик: Dmitry Pakhomov\nТестировщик: Dmitry Zaytsev",
-    icon = Icons.Default.Info,
-    color = BlueColor
-)
+            title = "О приложении",
+            value = "Android Doctor",
+            subtitle = "Версия 1.5\nДата обновления: 31.12.2026\nРазработчик: Dmitry Pakhomov\nТестировщик: Dmitry Zaytsev",
+            icon = Icons.Default.Info,
+            color = BlueColor
+        )
 
         Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+fun NetworkSpeedCard(data: NetworkSpeedData) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = CardColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.Speed,
+                    contentDescription = null,
+                    tint = BlueColor,
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    "Скорость интернета",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextColor
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            NetworkTypeRow(
+                title = "Мобильный интернет",
+                connected = data.mobileConnected,
+                download = data.mobileDownload,
+                upload = data.mobileUpload,
+                icon = Icons.Default.SignalCellularAlt
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            Divider(color = BackgroundColor)
+
+            Spacer(Modifier.height(12.dp))
+
+            NetworkTypeRow(
+                title = "Wi-Fi",
+                connected = data.wifiConnected,
+                download = data.wifiDownload,
+                upload = data.wifiUpload,
+                icon = Icons.Default.Wifi
+            )
+        }
+    }
+}
+
+@Composable
+fun NetworkTypeRow(
+    title: String,
+    connected: Boolean,
+    download: Double,
+    upload: Double,
+    icon: ImageVector
+) {
+    val textColor = if (connected) TextColor else GrayColor
+    val secondaryColor = if (connected) SecondaryText else GrayColor
+    val iconColor = if (connected) GreenColor else GrayColor
+
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (connected) "Подключено" else "Отключено",
+                fontSize = 11.sp,
+                color = secondaryColor
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        if (connected) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "↓ ${formatSpeed(download)}",
+                    fontSize = 13.sp,
+                    color = TextColor
+                )
+                Text(
+                    "↑ ${formatSpeed(upload)}",
+                    fontSize = 13.sp,
+                    color = TextColor
+                )
+            }
+        } else {
+            Text(
+                "Скорость недоступна",
+                fontSize = 12.sp,
+                color = GrayColor
+            )
+        }
     }
 }
 
