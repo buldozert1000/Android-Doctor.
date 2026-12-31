@@ -1,4 +1,3 @@
-
 package com.example.androiddoctor
 
 import android.app.ActivityManager
@@ -83,7 +82,9 @@ data class NetworkSpeedData(
     val mobileRx: Long = -1,
     val mobileTx: Long = -1,
     val totalRx: Long = -1,
-    val totalTx: Long = -1
+    val totalTx: Long = -1,
+    val mobileDownloaded: Long = -1,
+    val wifiDownloaded: Long = -1
 )
 
 private fun formatBytes(bytes: Long): String {
@@ -92,6 +93,21 @@ private fun formatBytes(bytes: Long): String {
         String.format("%.1f ГБ", gb)
     } else {
         String.format("%.0f МБ", bytes / 1024.0 / 1024.0)
+    }
+}
+
+private fun formatTrafficBytes(bytes: Long): String {
+    if (bytes < 0) return "Недоступно"
+
+    val kb = bytes / 1024.0
+    val mb = kb / 1024.0
+    val gb = mb / 1024.0
+
+    return when {
+        gb >= 1 -> String.format("%.2f ГБ", gb)
+        mb >= 1 -> String.format("%.1f МБ", mb)
+        kb >= 1 -> String.format("%.0f КБ", kb)
+        else -> "$bytes Б"
     }
 }
 
@@ -180,7 +196,9 @@ private fun readNetworkSpeed(
         mobileRx = mobileRx,
         mobileTx = mobileTx,
         totalRx = totalRx,
-        totalTx = totalTx
+        totalTx = totalTx,
+        mobileDownloaded = mobileRx,
+        wifiDownloaded = wifiRx
     )
 }
 
@@ -668,6 +686,7 @@ fun NetworkSpeedCard(data: NetworkSpeedData) {
                 connected = data.mobileConnected,
                 download = data.mobileDownload,
                 upload = data.mobileUpload,
+                downloaded = data.mobileDownloaded,
                 icon = Icons.Default.SignalCellularAlt
             )
 
@@ -682,6 +701,7 @@ fun NetworkSpeedCard(data: NetworkSpeedData) {
                 connected = data.wifiConnected,
                 download = data.wifiDownload,
                 upload = data.wifiUpload,
+                downloaded = data.wifiDownloaded,
                 icon = Icons.Default.Wifi
             )
         }
@@ -694,6 +714,7 @@ fun NetworkTypeRow(
     connected: Boolean,
     download: Double,
     upload: Double,
+    downloaded: Long,
     icon: ImageVector
 ) {
     val textColor = if (connected) TextColor else GrayColor
@@ -748,6 +769,14 @@ fun NetworkTypeRow(
                 color = GrayColor
             )
         }
+
+        Spacer(Modifier.height(5.dp))
+
+        Text(
+            "Скачано: ${formatTrafficBytes(downloaded)}",
+            fontSize = 12.sp,
+            color = if (connected) SecondaryText else GrayColor
+        )
     }
 }
 
