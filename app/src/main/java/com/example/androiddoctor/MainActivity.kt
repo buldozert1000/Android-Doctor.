@@ -2,10 +2,13 @@
 package com.example.androiddoctor
 
 import android.app.ActivityManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.os.BatteryManager
@@ -13,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -33,8 +37,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import org.json.JSONObject
 
 private val BackgroundColor = Color(0xFFF3F6FB)
 private val CardColor = Color.White
@@ -88,110 +97,12 @@ data class NetworkSpeedData(
     val wifiDownloaded: Long = -1
 )
 
-data class VirusScanResult(
-    val checked: Int = 0,
-    val suspicious: List<String> = emptyList(),
-    val unknownSources: List<String> = emptyList(),
-    val completed: Boolean = false,
-    val error: String? = null
+data class NetworkIpInfo(
+    val wifiIp: String = "Определение...",
+    val wifiCountry: String = "Определение...",
+    val mobileIp: String = "Определение...",
+    val mobileCountry: String = "Определение..."
 )
-
-private fun scanInstalledApps(context: Context): VirusScanResult {
-    val pm = context.packageManager
-
-    return try {
-        val intent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-
-        val apps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(
-                intent,
-                android.content.pm.PackageManager.ResolveInfoFlags.of(0)
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(intent, 0)
-        }
-
-        val checkedPackages =
-            apps.map { it.activityInfo.packageName }.distinct()
-
-        val suspicious = mutableListOf<String>()
-        val unknownSources = mutableListOf<String>()
-
-        val riskyPermissions = setOf(
-            "android.permission.REQUEST_INSTALL_PACKAGES",
-            "android.permission.SYSTEM_ALERT_WINDOW",
-            "android.permission.READ_SMS",
-            "android.permission.RECEIVE_SMS",
-            "android.permission.SEND_SMS",
-            "android.permission.READ_CALL_LOG",
-            "android.permission.WRITE_CALL_LOG",
-            "android.permission.RECORD_AUDIO"
-        )
-
-        for (packageName in checkedPackages) {
-            try {
-                val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.getPackageInfo(
-                        packageName,
-                        android.content.pm.PackageManager.PackageInfoFlags.of(
-                            android.content.pm.PackageManager.GET_PERMISSIONS.toLong()
-                        )
-                    )
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.getPackageInfo(
-                        packageName,
-                        android.content.pm.PackageManager.GET_PERMISSIONS
-                    )
-                }
-
-                val appName = packageInfo.applicationInfo
-                    ?.loadLabel(pm)?.toString() ?: packageName
-
-                val permissions =
-                    packageInfo.requestedPermissions?.toSet() ?: emptySet()
-
-                val found = permissions.intersect(riskyPermissions)
-
-                if (found.isNotEmpty()) {
-                    suspicious.add(
-                        "$appName — запрашивает чувствительные разрешения"
-                    )
-                }
-
-                val isSystem = packageInfo.applicationInfo?.let {
-                    (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
-                } ?: false
-
-                if (!isSystem && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    val installer = pm.getInstallSourceInfo(packageName)
-                        .installingPackageName
-
-                    if (installer == null) {
-                        unknownSources.add(appName)
-                    }
-                }
-            } catch (_: Exception) {
-                // Отдельное приложение могло быть недоступно.
-            }
-        }
-
-        VirusScanResult(
-            checked = checkedPackages.size,
-            suspicious = suspicious,
-            unknownSources = unknownSources,
-            completed = true
-        )
-    } catch (e: Exception) {
-        VirusScanResult(
-            completed = false,
-            error = "Не удалось получить список приложений"
-        )
-    }
-}
 
 private fun formatBytes(bytes: Long): String {
     val gb = bytes / 1024.0 / 1024.0 / 1024.0
@@ -308,6 +219,112 @@ private fun readNetworkSpeed(
     )
 }
 
+private suspend fun getPublicIp(network: Network): Pair<String, String> {
+    return withContext(Dispatchers.IO) {
+        var connection: HttpsURLConnection? = null
+
+        try {
+            connection = network.openConnection(
+                URL("https://ipwho.is/")
+            ) as HttpsURLConnection
+
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
+            connection.requestMethod = "GET"
+
+            val response = connection.inputStream.bufferedReader().use {
+                it.readText()
+            }
+
+            val json = JSONObject(response)
+
+            if (json.optBoolean("success", false)) {
+                Pair(
+                    json.optString("ip", "Недоступно"),
+                    json.optString("country", "Недоступно")
+                )
+            } else {
+                Pair("Недоступно", "Недоступно")
+            }
+        } catch (_: Exception) {
+            Pair("Недоступно", "Недоступно")
+        } finally {
+            connection?.disconnect()
+        }
+    }
+}
+
+private suspend fun readNetworkIpInfo(
+    context: Context
+): NetworkIpInfo {
+    val manager =
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+
+    var wifiIp = "Недоступно"
+    var wifiCountry = "Недоступно"
+    var mobileIp = "Недоступно"
+    var mobileCountry = "Недоступно"
+
+    try {
+        for (network in manager.allNetworks) {
+            val capabilities =
+                manager.getNetworkCapabilities(network) ?: continue
+
+            val isWifi =
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+
+            val isMobile =
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+
+            if (!isWifi && !isMobile) continue
+
+            val result = getPublicIp(network)
+
+            if (isWifi) {
+                wifiIp = result.first
+                wifiCountry = result.second
+            }
+
+            if (isMobile) {
+                mobileIp = result.first
+                mobileCountry = result.second
+            }
+        }
+    } catch (_: Exception) {
+    }
+
+    return NetworkIpInfo(
+        wifiIp = wifiIp,
+        wifiCountry = wifiCountry,
+        mobileIp = mobileIp,
+        mobileCountry = mobileCountry
+    )
+}
+
+private fun copyIp(context: Context, ip: String) {
+    if (ip == "Недоступно" || ip == "Определение..." || ip.isBlank()) {
+        Toast.makeText(
+            context,
+            "IP-адрес пока недоступен",
+            Toast.LENGTH_SHORT
+        ).show()
+        return
+    }
+
+    val clipboard =
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+
+    clipboard.setPrimaryClip(
+        ClipData.newPlainText("IP-адрес", ip)
+    )
+
+    Toast.makeText(
+        context,
+        "IP-адрес скопирован",
+        Toast.LENGTH_SHORT
+    ).show()
+}
+
 private fun readBattery(context: Context): Pair<Int, Float> {
     val intent = context.registerReceiver(
         null,
@@ -401,6 +418,7 @@ fun DoctorScreen() {
     var data by remember { mutableStateOf(readDeviceData(context)) }
     var selectedScreen by remember { mutableStateOf("") }
     var networkSpeed by remember { mutableStateOf(NetworkSpeedData()) }
+    var networkIp by remember { mutableStateOf(NetworkIpInfo()) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -413,6 +431,13 @@ fun DoctorScreen() {
         while (true) {
             networkSpeed = readNetworkSpeed(context, networkSpeed)
             delay(1000)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            networkIp = readNetworkIpInfo(context)
+            delay(60000)
         }
     }
 
@@ -567,10 +592,6 @@ fun DoctorScreen() {
 
         Spacer(Modifier.height(12.dp))
 
-        VirusScanCard()
-
-        Spacer(Modifier.height(12.dp))
-
         InfoCard(
             title = "Время работы",
             value = data.uptime,
@@ -592,7 +613,10 @@ fun DoctorScreen() {
 
         Spacer(Modifier.height(12.dp))
 
-        NetworkSpeedCard(data = networkSpeed)
+        NetworkSpeedCard(
+            data = networkSpeed,
+            ipInfo = networkIp
+        )
 
         Spacer(Modifier.height(18.dp))
 
@@ -763,153 +787,10 @@ fun MemoryCleanupCard(
 }
 
 @Composable
-fun VirusScanCard() {
-    val context = LocalContext.current
-
-    var scanning by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf(VirusScanResult()) }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = CardColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.Security,
-                    contentDescription = null,
-                    tint = GreenColor,
-                    modifier = Modifier.size(28.dp)
-                )
-
-                Spacer(Modifier.width(14.dp))
-
-                Text(
-                    "Проверка на вирусы",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextColor
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            Text(
-                "Проверка приложений и потенциально опасных разрешений",
-                fontSize = 13.sp,
-                color = SecondaryText
-            )
-
-            Spacer(Modifier.height(14.dp))
-
-            Button(
-                onClick = {
-                    scanning = true
-                    result = scanInstalledApps(context)
-                    scanning = false
-                },
-                enabled = !scanning,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = BlueColor
-                ),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(
-                    Icons.Default.Security,
-                    contentDescription = null
-                )
-
-                Spacer(Modifier.width(8.dp))
-
-                Text(
-                    if (scanning) "Проверка..." else "Начать проверку"
-                )
-            }
-
-            if (result.completed) {
-                Spacer(Modifier.height(14.dp))
-
-                Text(
-                    "Проверено приложений: ${result.checked}",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextColor
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                if (result.suspicious.isEmpty() &&
-                    result.unknownSources.isEmpty()
-                ) {
-                    Text(
-                        "Подозрительных признаков не обнаружено.",
-                        fontSize = 13.sp,
-                        color = GreenColor
-                    )
-                } else {
-                    if (result.suspicious.isNotEmpty()) {
-                        Text(
-                            "Приложения с чувствительными разрешениями:",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = YellowColor
-                        )
-
-                        result.suspicious.forEach {
-                            Text(
-                                "• $it",
-                                fontSize = 12.sp,
-                                color = TextColor
-                            )
-                        }
-                    }
-
-                    if (result.unknownSources.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-
-                        Text(
-                            "Неизвестный источник установки:",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = YellowColor
-                        )
-
-                        result.unknownSources.forEach {
-                            Text(
-                                "• $it",
-                                fontSize = 12.sp,
-                                color = TextColor
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    "Наличие таких признаков не означает, что приложение заражено. Это не полноценный антивирус.",
-                    fontSize = 11.sp,
-                    color = SecondaryText
-                )
-            } else if (result.error != null) {
-                Spacer(Modifier.height(10.dp))
-
-                Text(
-                    result.error ?: "",
-                    fontSize = 12.sp,
-                    color = RedColor
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun NetworkSpeedCard(data: NetworkSpeedData) {
+fun NetworkSpeedCard(
+    data: NetworkSpeedData,
+    ipInfo: NetworkIpInfo
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -946,6 +827,12 @@ fun NetworkSpeedCard(data: NetworkSpeedData) {
                 icon = Icons.Default.SignalCellularAlt
             )
 
+            NetworkIpRow(
+                title = "IP мобильной связи",
+                ip = ipInfo.mobileIp,
+                country = ipInfo.mobileCountry
+            )
+
             Spacer(Modifier.height(12.dp))
 
             Divider(color = BackgroundColor)
@@ -960,6 +847,78 @@ fun NetworkSpeedCard(data: NetworkSpeedData) {
                 downloaded = data.wifiDownloaded,
                 icon = Icons.Default.Wifi
             )
+
+            NetworkIpRow(
+                title = "IP Wi-Fi",
+                ip = ipInfo.wifiIp,
+                country = ipInfo.wifiCountry
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                "IP и страна определяются через внешний сервис. Страна определяется приблизительно по IP.",
+                fontSize = 11.sp,
+                color = SecondaryText
+            )
+        }
+    }
+}
+
+@Composable
+fun NetworkIpRow(
+    title: String,
+    ip: String,
+    country: String
+) {
+    val context = LocalContext.current
+
+    Spacer(Modifier.height(10.dp))
+
+    Column {
+        Text(
+            title,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = TextColor
+        )
+
+        Spacer(Modifier.height(4.dp))
+
+        Text(
+            "IP: $ip",
+            fontSize = 13.sp,
+            color = TextColor
+        )
+
+        Text(
+            "Страна: $country",
+            fontSize = 12.sp,
+            color = SecondaryText
+        )
+
+        Spacer(Modifier.height(6.dp))
+
+        OutlinedButton(
+            onClick = {
+                copyIp(context, ip)
+            },
+            enabled = ip != "Недоступно" && ip != "Определение...",
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(
+                horizontal = 12.dp,
+                vertical = 6.dp
+            )
+        ) {
+            Icon(
+                Icons.Default.ContentCopy,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+
+            Spacer(Modifier.width(6.dp))
+
+            Text("Скопировать IP", fontSize = 12.sp)
         }
     }
 }
