@@ -433,6 +433,17 @@ fun DoctorScreen() {
 
         Spacer(Modifier.height(12.dp))
 
+        // Новая карточка освобождения памяти
+        MemoryCleanupCard(
+            freeRam = data.ramFree,
+            onClean = {
+                System.gc()
+                data = readDeviceData(context)
+            }
+        )
+
+        Spacer(Modifier.height(12.dp))
+
         InfoCard(
             title = "Время работы",
             value = data.uptime,
@@ -499,6 +510,101 @@ fun DoctorScreen() {
         )
 
         Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+fun MemoryCleanupCard(
+    freeRam: Long,
+    onClean: () -> Unit
+) {
+    var message by remember { mutableStateOf("") }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = CardColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.CleaningServices,
+                    contentDescription = null,
+                    tint = BlueColor,
+                    modifier = Modifier.size(28.dp)
+                )
+
+                Spacer(Modifier.width(14.dp))
+
+                Text(
+                    "Освобождение памяти",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextColor
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                "Доступно оперативной памяти",
+                fontSize = 13.sp,
+                color = SecondaryText
+            )
+
+            Spacer(Modifier.height(4.dp))
+
+            Text(
+                formatBytes(freeRam),
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = GreenColor
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            Button(
+                onClick = {
+                    onClean()
+                    message = "Запрошена очистка памяти Android Doctor"
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = BlueColor
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    Icons.Default.CleaningServices,
+                    contentDescription = null
+                )
+
+                Spacer(Modifier.width(8.dp))
+
+                Text("Освободить память")
+            }
+
+            if (message.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+
+                Text(
+                    message,
+                    fontSize = 12.sp,
+                    color = SecondaryText
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            Text(
+                "Android автоматически управляет памятью других приложений.",
+                fontSize = 11.sp,
+                color = SecondaryText
+            )
+        }
     }
 }
 
