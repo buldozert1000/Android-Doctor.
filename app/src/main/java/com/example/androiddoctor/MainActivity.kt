@@ -612,17 +612,56 @@ fun DoctorScreen() {
 
         Spacer(Modifier.height(12.dp))
 
-        InfoCard(
-            title = "VPN",
-            value = if (data.vpn) "Включён" else "Отключён",
-            subtitle = if (data.vpn) {
-                "VPN-соединение активно\nСтрана VPN: ${networkIp.vpnCountry}"
-            } else {
-                "VPN-соединение не обнаружено"
-            },
-            icon = Icons.Default.VpnKey,
-            color = if (data.vpn) GreenColor else GrayColor
-        )
+        // Карточка VPN
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = CardColor),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.VpnKey,
+                        contentDescription = null,
+                        tint = BlueColor,
+                        modifier = Modifier.size(28.dp)
+                    )
+
+                    Spacer(Modifier.width(14.dp))
+
+                    Text(
+                        "VPN сеть",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextColor
+                    )
+
+                    Spacer(Modifier.weight(1f))
+
+                    Text(
+                        if (data.vpn) "Подключен" else "Не подключен",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (data.vpn) GreenColor else GrayColor
+                    )
+                }
+
+                if (data.vpn) {
+                    Spacer(Modifier.height(8.dp))
+
+                    Text(
+                        "Страна VPN: ${networkIp.vpnCountry}",
+                        fontSize = 13.sp,
+                        color = SecondaryText
+                    )
+                }
+            }
+        }
 
         Spacer(Modifier.height(12.dp))
 
