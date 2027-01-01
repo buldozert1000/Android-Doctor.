@@ -1,11 +1,9 @@
 
 package com.example.androiddoctor
 
-import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
@@ -26,7 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -57,6 +55,8 @@ private val TextColor = Color(0xFF2C4070)
 private val SecondaryText = Color(0xFF647CA8)
 private val DividerColor = Color(0xFFE2EAF7)
 
+private val CardShape = RoundedCornerShape(26.dp)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// Данные устройства
+// Модели данных
 
 data class DeviceData(
     val ramTotal: Long,
@@ -103,14 +103,11 @@ data class NetworkSpeedData(
 )
 
 data class NetworkIpInfo(
-    val wifiIp: String = "Определение...",
-    val wifiCountry: String = "Определение...",
-    val mobileIp: String = "Определение...",
-    val mobileCountry: String = "Определение...",
+    val vpnIp: String = "Определение...",
     val vpnCountry: String = "Определение..."
 )
 
-// Форматирование памяти
+// Форматирование
 
 private fun formatBytes(bytes: Long): String {
     if (bytes < 0) return "Недоступно"
@@ -147,7 +144,7 @@ private fun formatSpeed(speed: Double): String {
     }
 }
 
-// Состояние сетей
+// Состояние сетей и скорость
 
 private fun readNetworkSpeed(
     context: Context,
@@ -188,19 +185,19 @@ private fun readNetworkSpeed(
     val totalRx = TrafficStats.getTotalRxBytes()
     val totalTx = TrafficStats.getTotalTxBytes()
 
-    fun speed(current: Long, old: Long): Double {
+    fun calculateSpeed(current: Long, old: Long): Double {
         if (current < 0 || old < 0 || current < old) return 0.0
         return (current - old) * 8.0 / 1_000_000.0
     }
 
     val mobileDownload =
         if (previous.mobileRx >= 0) {
-            speed(mobileRx, previous.mobileRx)
+            calculateSpeed(mobileRx, previous.mobileRx)
         } else 0.0
 
     val mobileUpload =
         if (previous.mobileTx >= 0) {
-            speed(mobileTx, previous.mobileTx)
+            calculateSpeed(mobileTx, previous.mobileTx)
         } else 0.0
 
     val wifiRx =
@@ -223,13 +220,23 @@ private fun readNetworkSpeed(
             (previous.totalTx - previous.mobileTx).coerceAtLeast(0)
         } else -1
 
+    val wifiDownload =
+        if (oldWifiRx >= 0 && wifiRx >= 0) {
+            calculateSpeed(wifiRx, oldWifiRx)
+        } else 0.0
+
+    val wifiUpload =
+        if (oldWifiTx >= 0 && wifiTx >= 0) {
+            calculateSpeed(wifiTx, oldWifiTx)
+        } else 0.0
+
     return NetworkSpeedData(
         mobileConnected = mobileConnected,
         wifiConnected = wifiConnected,
         mobileDownload = mobileDownload,
         mobileUpload = mobileUpload,
-        wifiDownload = if (oldWifiRx >= 0) speed(wifiRx, oldWifiRx) else 0.0,
-        wifiUpload = if (oldWifiTx >= 0) speed(wifiTx, oldWifiTx) else 0.0,
+        wifiDownload = wifiDownload,
+        wifiUpload = wifiUpload,
         mobileRx = mobileRx,
         mobileTx = mobileTx,
         totalRx = totalRx,
@@ -239,7 +246,7 @@ private fun readNetworkSpeed(
     )
 }
 
-// Получение публичного IP и страны
+// Определение публичного IP
 
 private suspend fun getPublicIp(
     network: Network
@@ -289,71 +296,55 @@ private suspend fun readNetworkIpInfo(
         context.getSystemService(Context.CONNECTIVITY_SERVICE)
                 as ConnectivityManager
 
-    var wifiIp = "Недоступно"
-    var wifiCountry = "Недоступно"
-    var mobileIp = "Недоступно"
-    var mobileCountry = "Недоступно"
-    var vpnCountry = "Недоступно"
+    return try {
+        val activeNetwork = manager.activeNetwork
 
-    try {
-        for (network in manager.allNetworks) {
-            val capabilities =
-                manager.getNetworkCapabilities(network) ?: continue
-
-            val isWifi =
-                capabilities.hasTransport(
-                    NetworkCapabilities.TRANSPORT_WIFI
-                )
-
-            val isMobile =
-                capabilities.hasTransport(
-                    NetworkCapabilities.TRANSPORT_CELLULAR
-                )
-
-            val isVpn =
-                capabilities.hasTransport(
-                    NetworkCapabilities.TRANSPORT_VPN
-                )
-
-            if (!isWifi && !isMobile && !isVpn) continue
-
-            val result = getPublicIp(network)
-
-            if (isWifi) {
-                wifiIp = result.first
-                wifiCountry = result.second
-            }
-
-            if (isMobile) {
-                mobileIp = result.first
-                mobileCountry = result.second
-            }
-
-            if (isVpn) {
-                vpnCountry = result.second
-            }
+        if (activeNetwork == null) {
+            return NetworkIpInfo(
+                vpnIp = "Недоступно",
+                vpnCountry = "Недоступно"
+            )
         }
-    } catch (_: Exception) {
-    }
 
-    return NetworkIpInfo(
-        wifiIp = wifiIp,
-        wifiCountry = wifiCountry,
-        mobileIp = mobileIp,
-        mobileCountry = mobileCountry,
-        vpnCountry = vpnCountry
-    )
+        val capabilities =
+            manager.getNetworkCapabilities(activeNetwork)
+
+        if (
+            capabilities?.hasTransport(
+                NetworkCapabilities.TRANSPORT_VPN
+            ) != true
+        ) {
+            return NetworkIpInfo(
+                vpnIp = "VPN не подключен",
+                vpnCountry = "Недоступно"
+            )
+        }
+
+        val result = getPublicIp(activeNetwork)
+
+        NetworkIpInfo(
+            vpnIp = result.first,
+            vpnCountry = result.second
+        )
+
+    } catch (_: Exception) {
+        NetworkIpInfo(
+            vpnIp = "Недоступно",
+            vpnCountry = "Недоступно"
+        )
+    }
 }
 
 private fun copyIp(context: Context, ip: String) {
     if (
         ip == "Недоступно" ||
         ip == "Определение..." ||
+        ip == "VPN не подключен" ||
         ip.isBlank()
     ) {
         Toast.makeText(
             context,
-            "IP-адрес пока недоступен",
+            "IP-адрес недоступен",
             Toast.LENGTH_SHORT
         ).show()
         return
@@ -364,7 +355,7 @@ private fun copyIp(context: Context, ip: String) {
                 as ClipboardManager
 
     clipboard.setPrimaryClip(
-        ClipData.newPlainText("IP-адрес", ip)
+        ClipData.newPlainText("VPN IP", ip)
     )
 
     Toast.makeText(
@@ -422,15 +413,17 @@ private fun isVpnActive(context: Context): Boolean {
     }
 }
 
-// Сбор информации об устройстве
+// Информация об устройстве
 
 private fun readDeviceData(context: Context): DeviceData {
 
     val activityManager =
         context.getSystemService(Context.ACTIVITY_SERVICE)
-                as ActivityManager
+                as android.app.ActivityManager
 
-    val memoryInfo = ActivityManager.MemoryInfo()
+    val memoryInfo =
+        android.app.ActivityManager.MemoryInfo()
+
     activityManager.getMemoryInfo(memoryInfo)
 
     val ramTotal = memoryInfo.totalMem
@@ -566,16 +559,17 @@ fun DoctorScreen() {
     }
 
     val problems = buildList {
+
         if (data.battery < 20) {
             add(
-                "Низкий заряд батареи. " +
+                "Низкий заряд аккумулятора. " +
                 "Рекомендуется подключить зарядное устройство."
             )
         }
 
         if (data.batteryTemp >= 45f) {
             add(
-                "Повышенная температура батареи. " +
+                "Повышенная температура аккумулятора. " +
                 "Дайте устройству остыть."
             )
         }
@@ -616,8 +610,6 @@ fun DoctorScreen() {
             .padding(horizontal = 16.dp, vertical = 18.dp)
     ) {
 
-        // Заголовок
-
         Text(
             "Android Doctor",
             fontSize = 27.sp,
@@ -633,8 +625,6 @@ fun DoctorScreen() {
 
         Spacer(Modifier.height(18.dp))
 
-        // Состояние устройства
-
         InfoCard(
             title = "Состояние устройства",
             value = if (problems.isEmpty()) {
@@ -647,22 +637,12 @@ fun DoctorScreen() {
             } else {
                 "Обнаружены параметры, требующие внимания"
             },
-            icon = Icons.Default.HealthAndSafety,
-            color = if (problems.isEmpty()) {
-                GreenColor
-            } else {
-                YellowColor
-            },
-            valueColor = if (problems.isEmpty()) {
-                GreenColor
-            } else {
-                YellowColor
-            }
+            icon = Icons.Outlined.ShieldCheck,
+            color = if (problems.isEmpty()) GreenColor else YellowColor,
+            valueColor = if (problems.isEmpty()) GreenColor else YellowColor
         )
 
         Spacer(Modifier.height(14.dp))
-
-        // ЕДИНАЯ КАРТОЧКА СИСТЕМНЫХ РЕСУРСОВ
 
         SystemResourcesCard(
             data = data,
@@ -676,61 +656,9 @@ fun DoctorScreen() {
 
         Spacer(Modifier.height(14.dp))
 
-        // Батарея и температура батареи
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            MetricCard(
-                modifier = Modifier.weight(1f),
-                title = "Батарея",
-                value = "${data.battery}%",
-                subtitle = "Уровень заряда",
-                icon = Icons.Default.BatteryFull,
-                color = batteryColor
-            )
-
-            MetricCard(
-                modifier = Modifier.weight(1f),
-                title = "Температура батареи",
-                value = "${data.batteryTemp} °C",
-                subtitle = "Текущая температура",
-                icon = Icons.Default.Thermostat,
-                color = if (data.batteryTemp >= 45f) {
-                    RedColor
-                } else {
-                    GreenColor
-                }
-            )
-        }
+        BatteryStatusCard(data)
 
         Spacer(Modifier.height(14.dp))
-
-        // Освобождение памяти
-
-        MemoryCleanupCard(
-            freeRam = data.ramFree,
-            onClean = {
-                System.gc()
-                data = readDeviceData(context)
-            }
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        // Время работы
-
-        InfoCard(
-            title = "Время работы",
-            value = data.uptime,
-            subtitle = "После последней перезагрузки",
-            icon = Icons.Default.Schedule,
-            color = BlueColor
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        // VPN
 
         VpnCard(
             data = data,
@@ -739,16 +667,19 @@ fun DoctorScreen() {
 
         Spacer(Modifier.height(14.dp))
 
-        // Интернет
+        NetworkSpeedCard(networkSpeed)
 
-        NetworkSpeedCard(
-            data = networkSpeed,
-            ipInfo = networkIp
+        Spacer(Modifier.height(14.dp))
+
+        InfoCard(
+            title = "Время работы",
+            value = data.uptime,
+            subtitle = "После последней перезагрузки",
+            icon = Icons.Outlined.Schedule,
+            color = BlueColor
         )
 
         Spacer(Modifier.height(18.dp))
-
-        // Результат диагностики
 
         Text(
             "Результат диагностики",
@@ -764,9 +695,8 @@ fun DoctorScreen() {
                 title = "Проблем не обнаружено",
                 value = "Устройство работает нормально",
                 subtitle = "",
-                icon = Icons.Default.CheckCircle,
-                color = GreenColor,
-                valueColor = TextColor
+                icon = Icons.Outlined.CheckCircle,
+                color = GreenColor
             )
         } else {
             problems.forEach { problem ->
@@ -774,7 +704,7 @@ fun DoctorScreen() {
                     title = "Обнаружено замечание",
                     value = problem,
                     subtitle = "Рекомендация по результатам проверки",
-                    icon = Icons.Default.Warning,
+                    icon = Icons.Outlined.Warning,
                     color = YellowColor
                 )
 
@@ -784,8 +714,6 @@ fun DoctorScreen() {
 
         Spacer(Modifier.height(14.dp))
 
-        // О приложении
-
         InfoCard(
             title = "О приложении",
             value = "Android Doctor",
@@ -794,7 +722,7 @@ fun DoctorScreen() {
                 "Дата обновления: 31.12.2026\n" +
                 "Разработчик: Dmitry Pakhomov\n" +
                 "Тестировщик: Dmitry Zaytsev",
-            icon = Icons.Default.Info,
+            icon = Icons.Outlined.Info,
             color = BlueColor
         )
 
@@ -802,7 +730,7 @@ fun DoctorScreen() {
     }
 }
 
-// Общая карточка системных ресурсов
+// Системные ресурсы
 
 @Composable
 fun SystemResourcesCard(
@@ -813,27 +741,21 @@ fun SystemResourcesCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = CardShape,
         colors = CardDefaults.cardColors(
             containerColor = CardColor
         ),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = 2.dp
-        )
+        elevation = CardDefaults.cardElevation(2.dp)
     ) {
 
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
+        Column(Modifier.padding(16.dp)) {
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Default.Memory,
+                    Icons.Outlined.Memory,
                     contentDescription = null,
                     tint = BlueColor,
-                    modifier = Modifier.size(29.dp)
+                    modifier = Modifier.size(30.dp)
                 )
 
                 Spacer(Modifier.width(14.dp))
@@ -846,33 +768,24 @@ fun SystemResourcesCard(
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
-            // Верхний ряд
-
-            Row(
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Row(Modifier.fillMaxWidth()) {
 
                 ResourceItem(
                     modifier = Modifier.weight(1f),
-                    icon = Icons.Default.Memory,
+                    icon = Icons.Outlined.Memory,
                     title = "Оперативная память",
                     value = formatBytes(data.ramTotal),
                     subtitle = "Всего",
                     onClick = onRamClick
                 )
 
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(88.dp)
-                        .background(DividerColor)
-                )
+                VerticalDividerLine()
 
                 ResourceItem(
                     modifier = Modifier.weight(1f),
-                    icon = Icons.Default.Storage,
+                    icon = Icons.Outlined.Storage,
                     title = "Накопитель",
                     value = formatBytes(data.storageTotal),
                     subtitle = "Всего",
@@ -885,50 +798,46 @@ fun SystemResourcesCard(
                 thickness = 1.dp
             )
 
-            // Нижний ряд
-
-            Row(
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Row(Modifier.fillMaxWidth()) {
 
                 ResourceItem(
                     modifier = Modifier.weight(1f),
-                    icon = Icons.Default.Memory,
+                    icon = Icons.Outlined.Memory,
                     title = "Процессор",
                     value = "${data.cpuCores} ядер",
                     subtitle = data.cpuArchitecture
                 )
 
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(88.dp)
-                        .background(DividerColor)
-                )
+                VerticalDividerLine()
+
+                val hot =
+                    data.thermal.contains("Сильный") ||
+                    data.thermal.contains("Критический") ||
+                    data.thermal.contains("Аварийный") ||
+                    data.thermal == "Перегрев"
 
                 ResourceItem(
                     modifier = Modifier.weight(1f),
-                    icon = Icons.Default.Thermostat,
+                    icon = Icons.Outlined.Thermostat,
                     title = "Нагрев системы",
                     value = data.thermal,
                     subtitle = "Тепловое состояние",
-                    valueColor = if (
-                        data.thermal.contains("Сильный") ||
-                        data.thermal.contains("Критический") ||
-                        data.thermal.contains("Аварийный") ||
-                        data.thermal == "Перегрев"
-                    ) {
-                        RedColor
-                    } else {
-                        GreenColor
-                    }
+                    valueColor = if (hot) RedColor else GreenColor
                 )
             }
         }
     }
 }
 
-// Отдельный показатель внутри общей карточки
+@Composable
+fun VerticalDividerLine() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(88.dp)
+            .background(DividerColor)
+    )
+}
 
 @Composable
 fun ResourceItem(
@@ -946,11 +855,9 @@ fun ResourceItem(
             .then(
                 if (onClick != null) {
                     Modifier.clickable { onClick() }
-                } else {
-                    Modifier
-                }
+                } else Modifier
             )
-            .padding(horizontal = 10.dp, vertical = 12.dp),
+            .padding(horizontal = 8.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
 
@@ -963,9 +870,7 @@ fun ResourceItem(
 
         Spacer(Modifier.width(10.dp))
 
-        Column(
-            modifier = Modifier.weight(1f)
-        ) {
+        Column(Modifier.weight(1f)) {
 
             Text(
                 title,
@@ -973,8 +878,6 @@ fun ResourceItem(
                 fontWeight = FontWeight.SemiBold,
                 color = TextColor
             )
-
-            Spacer(Modifier.height(3.dp))
 
             Text(
                 value,
@@ -992,42 +895,339 @@ fun ResourceItem(
     }
 }
 
-// Карточка батареи и другие небольшие показатели
+// Состояние аккумулятора
 
 @Composable
-fun MetricCard(
-    modifier: Modifier = Modifier,
-    title: String,
-    value: String,
-    subtitle: String,
-    icon: ImageVector,
-    color: Color
-) {
+fun BatteryStatusCard(data: DeviceData) {
+
+    val batteryColor = when {
+        data.battery < 20 -> RedColor
+        data.battery <= 50 -> YellowColor
+        else -> GreenColor
+    }
 
     Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth(),
+        shape = CardShape,
         colors = CardDefaults.cardColors(
             containerColor = CardColor
         ),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = 2.dp
-        )
+        elevation = CardDefaults.cardElevation(2.dp)
+    ) {
+
+        Column(Modifier.padding(16.dp)) {
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+
+                Icon(
+                    Icons.Outlined.BatteryFull,
+                    contentDescription = null,
+                    tint = BlueColor,
+                    modifier = Modifier.size(29.dp)
+                )
+
+                Spacer(Modifier.width(14.dp))
+
+                Text(
+                    "Состояние аккумулятора",
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextColor
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(Modifier.fillMaxWidth()) {
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+
+                    Icon(
+                        Icons.Outlined.BatteryChargingFull,
+                        contentDescription = null,
+                        tint = BlueColor,
+                        modifier = Modifier.size(36.dp)
+                    )
+
+                    Spacer(Modifier.width(12.dp))
+
+                    Column {
+                        Text(
+                            "Заряд",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextColor
+                        )
+
+                        Text(
+                            "${data.battery}%",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = batteryColor
+                        )
+
+                        Text(
+                            "Уровень заряда",
+                            fontSize = 11.sp,
+                            color = SecondaryText
+                        )
+                    }
+                }
+
+                VerticalDividerLine()
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+
+                    Icon(
+                        Icons.Outlined.Thermostat,
+                        contentDescription = null,
+                        tint = BlueColor,
+                        modifier = Modifier.size(36.dp)
+                    )
+
+                    Spacer(Modifier.width(12.dp))
+
+                    Column {
+                        Text(
+                            "Температура",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextColor
+                        )
+
+                        Text(
+                            "${data.batteryTemp} °C",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextColor
+                        )
+
+                        Text(
+                            "Текущая температура",
+                            fontSize = 11.sp,
+                            color = SecondaryText
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// VPN
+
+@Composable
+fun VpnCard(
+    data: DeviceData,
+    networkIp: NetworkIpInfo
+) {
+
+    val context = LocalContext.current
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = CardShape,
+        colors = CardDefaults.cardColors(
+            containerColor = CardColor
+        ),
+        elevation = CardDefaults.cardElevation(2.dp)
     ) {
 
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
 
             Icon(
+                Icons.Outlined.VpnKey,
+                contentDescription = null,
+                tint = BlueColor,
+                modifier = Modifier.size(48.dp)
+            )
+
+            Spacer(Modifier.width(14.dp))
+
+            Column(Modifier.weight(1f)) {
+
+                Text(
+                    "VPN сеть",
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextColor
+                )
+
+                if (data.vpn) {
+
+                    Text(
+                        "IP адрес: ${networkIp.vpnIp}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextColor
+                    )
+
+                    Text(
+                        "Страна VPN: ${networkIp.vpnCountry}",
+                        fontSize = 12.sp,
+                        color = SecondaryText
+                    )
+
+                } else {
+
+                    Text(
+                        "VPN не подключен",
+                        fontSize = 12.sp,
+                        color = SecondaryText
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(6.dp))
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+
+                Text(
+                    if (data.vpn) "Подключен" else "Не подключен",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (data.vpn) GreenColor else GrayColor
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        copyIp(context, networkIp.vpnIp)
+                    },
+                    enabled = data.vpn &&
+                            networkIp.vpnIp != "Недоступно" &&
+                            networkIp.vpnIp != "Определение...",
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(
+                        horizontal = 10.dp,
+                        vertical = 5.dp
+                    )
+                ) {
+
+                    Icon(
+                        Icons.Outlined.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+
+                    Spacer(Modifier.width(5.dp))
+
+                    Text(
+                        "Копировать IP",
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Интернет
+
+@Composable
+fun NetworkSpeedCard(data: NetworkSpeedData) {
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = CardShape,
+        colors = CardDefaults.cardColors(
+            containerColor = CardColor
+        ),
+        elevation = CardDefaults.cardElevation(2.dp)
+    ) {
+
+        Column(Modifier.padding(16.dp)) {
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+
+                Icon(
+                    Icons.Outlined.Public,
+                    contentDescription = null,
+                    tint = BlueColor,
+                    modifier = Modifier.size(34.dp)
+                )
+
+                Spacer(Modifier.width(14.dp))
+
+                Text(
+                    "Интернет",
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextColor
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Row(Modifier.fillMaxWidth()) {
+
+                InternetTypeColumn(
+                    modifier = Modifier.weight(1f),
+                    title = "Мобильный интернет",
+                    connected = data.mobileConnected,
+                    download = data.mobileDownload,
+                    upload = data.mobileUpload,
+                    downloaded = data.mobileDownloaded,
+                    icon = Icons.Outlined.SignalCellularAlt
+                )
+
+                VerticalDividerLine()
+
+                InternetTypeColumn(
+                    modifier = Modifier.weight(1f),
+                    title = "Wi-Fi",
+                    connected = data.wifiConnected,
+                    download = data.wifiDownload,
+                    upload = data.wifiUpload,
+                    downloaded = data.wifiDownloaded,
+                    icon = Icons.Outlined.Wifi
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun InternetTypeColumn(
+    modifier: Modifier = Modifier,
+    title: String,
+    connected: Boolean,
+    download: Double,
+    upload: Double,
+    downloaded: Long,
+    icon: ImageVector
+) {
+
+    Column(
+        modifier = modifier.padding(horizontal = 6.dp)
+    ) {
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+
+            Icon(
                 icon,
                 contentDescription = null,
-                tint = color,
+                tint = BlueColor,
                 modifier = Modifier.size(30.dp)
             )
 
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
 
             Column {
                 Text(
@@ -1038,23 +1238,82 @@ fun MetricCard(
                 )
 
                 Text(
-                    value,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextColor
+                    if (connected) "Подключено" else "Отключено",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (connected) GreenColor else GrayColor
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        if (connected) {
+
+            Text(
+                "↓ ${formatSpeed(download)}",
+                fontSize = 12.sp,
+                color = TextColor
+            )
+
+            Text(
+                "↑ ${formatSpeed(upload)}",
+                fontSize = 12.sp,
+                color = TextColor
+            )
+
+        } else {
+
+            Text(
+                "Скорость недоступна",
+                fontSize = 11.sp,
+                color = GrayColor
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        HorizontalDivider(
+            color = DividerColor,
+            thickness = 1.dp
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+
+            Icon(
+                Icons.Outlined.Download,
+                contentDescription = null,
+                tint = BlueColor,
+                modifier = Modifier.size(20.dp)
+            )
+
+            Spacer(Modifier.width(6.dp))
+
+            Column {
+                Text(
+                    "Скачано:",
+                    fontSize = 11.sp,
+                    color = SecondaryText
                 )
 
                 Text(
-                    subtitle,
-                    fontSize = 11.sp,
-                    color = SecondaryText
+                    if (connected) {
+                        formatTrafficBytes(downloaded)
+                    } else {
+                        "Недоступно"
+                    },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextColor
                 )
             }
         }
     }
 }
 
-// Общая информационная карточка
+// Информационная карточка
 
 @Composable
 fun InfoCard(
@@ -1068,13 +1327,11 @@ fun InfoCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = CardShape,
         colors = CardDefaults.cardColors(
             containerColor = CardColor
         ),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = 2.dp
-        )
+        elevation = CardDefaults.cardElevation(2.dp)
     ) {
 
         Row(
@@ -1086,25 +1343,21 @@ fun InfoCard(
                 icon,
                 contentDescription = null,
                 tint = color,
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier.size(36.dp)
             )
 
             Spacer(Modifier.width(14.dp))
 
-            Column(
-                modifier = Modifier.weight(1f)
-            ) {
+            Column(Modifier.weight(1f)) {
 
                 Text(
                     title,
-                    fontSize = 14.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextColor
                 )
 
                 if (value.isNotEmpty()) {
-                    Spacer(Modifier.height(3.dp))
-
                     Text(
                         value,
                         fontSize = 17.sp,
@@ -1125,431 +1378,7 @@ fun InfoCard(
     }
 }
 
-// Освобождение памяти
-
-@Composable
-fun MemoryCleanupCard(
-    freeRam: Long,
-    onClean: () -> Unit
-) {
-
-    val context = LocalContext.current
-    var message by remember { mutableStateOf("") }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = CardColor
-        ),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = 2.dp
-        )
-    ) {
-
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-
-                Icon(
-                    Icons.Default.CleaningServices,
-                    contentDescription = null,
-                    tint = BlueColor,
-                    modifier = Modifier.size(29.dp)
-                )
-
-                Spacer(Modifier.width(14.dp))
-
-                Column {
-                    Text(
-                        "Освобождение памяти",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextColor
-                    )
-
-                    Text(
-                        "Доступно оперативной памяти: ${formatBytes(freeRam)}",
-                        fontSize = 12.sp,
-                        color = SecondaryText
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            Button(
-                onClick = {
-                    onClean()
-                    message = "Запрошена очистка памяти Android Doctor"
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = BlueColor
-                )
-            ) {
-
-                Icon(
-                    Icons.Default.CleaningServices,
-                    contentDescription = null
-                )
-
-                Spacer(Modifier.width(8.dp))
-
-                Text("Освободить память")
-            }
-
-            OutlinedButton(
-                onClick = {
-                    try {
-                        context.startActivity(
-                            Intent(
-                                android.provider.Settings.ACTION_APPLICATION_SETTINGS
-                            )
-                        )
-                    } catch (_: Exception) {
-                        message = "Не удалось открыть список приложений"
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-
-                Icon(
-                    Icons.Default.Apps,
-                    contentDescription = null
-                )
-
-                Spacer(Modifier.width(8.dp))
-
-                Text("Показать приложения")
-            }
-
-            if (message.isNotEmpty()) {
-                Text(
-                    message,
-                    fontSize = 11.sp,
-                    color = SecondaryText
-                )
-            }
-        }
-    }
-}
-
-// VPN карточка
-
-@Composable
-fun VpnCard(
-    data: DeviceData,
-    networkIp: NetworkIpInfo
-) {
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = CardColor
-        ),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = 2.dp
-        )
-    ) {
-
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-
-                Icon(
-                    Icons.Default.VpnKey,
-                    contentDescription = null,
-                    tint = BlueColor,
-                    modifier = Modifier.size(29.dp)
-                )
-
-                Spacer(Modifier.width(14.dp))
-
-                Text(
-                    "VPN сеть",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextColor
-                )
-
-                Spacer(Modifier.weight(1f))
-
-                Text(
-                    if (data.vpn) "Подключен" else "Не подключен",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (data.vpn) GreenColor else GrayColor
-                )
-            }
-
-            if (data.vpn) {
-                Spacer(Modifier.height(6.dp))
-
-                Text(
-                    "Страна VPN: ${networkIp.vpnCountry}",
-                    fontSize = 13.sp,
-                    color = SecondaryText
-                )
-            }
-        }
-    }
-}
-
-// Интернет
-
-@Composable
-fun NetworkSpeedCard(
-    data: NetworkSpeedData,
-    ipInfo: NetworkIpInfo
-) {
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = CardColor
-        ),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = 2.dp
-        )
-    ) {
-
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-
-                Icon(
-                    Icons.Default.Speed,
-                    contentDescription = null,
-                    tint = BlueColor,
-                    modifier = Modifier.size(29.dp)
-                )
-
-                Spacer(Modifier.width(14.dp))
-
-                Text(
-                    "Скорость интернета",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextColor
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            NetworkTypeRow(
-                title = "Мобильный интернет",
-                connected = data.mobileConnected,
-                download = data.mobileDownload,
-                upload = data.mobileUpload,
-                downloaded = data.mobileDownloaded,
-                icon = Icons.Default.SignalCellularAlt
-            )
-
-            NetworkIpRow(
-                title = "IP мобильной связи",
-                ip = ipInfo.mobileIp,
-                country = ipInfo.mobileCountry
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            HorizontalDivider(color = DividerColor)
-
-            Spacer(Modifier.height(12.dp))
-
-            NetworkTypeRow(
-                title = "Wi-Fi",
-                connected = data.wifiConnected,
-                download = data.wifiDownload,
-                upload = data.wifiUpload,
-                downloaded = data.wifiDownloaded,
-                icon = Icons.Default.Wifi
-            )
-
-            NetworkIpRow(
-                title = "IP Wi-Fi",
-                ip = ipInfo.wifiIp,
-                country = ipInfo.wifiCountry
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            Text(
-                "IP и страна определяются через внешний сервис. " +
-                "Страна определяется приблизительно по IP.",
-                fontSize = 11.sp,
-                color = SecondaryText
-            )
-        }
-    }
-}
-
-@Composable
-fun NetworkTypeRow(
-    title: String,
-    connected: Boolean,
-    download: Double,
-    upload: Double,
-    downloaded: Long,
-    icon: ImageVector
-) {
-
-    Column {
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = if (connected) GreenColor else GrayColor,
-                modifier = Modifier.size(23.dp)
-            )
-
-            Spacer(Modifier.width(10.dp))
-
-            Column(
-                modifier = Modifier.weight(1f)
-            ) {
-
-                Text(
-                    title,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextColor
-                )
-
-                Text(
-                    if (connected) "Подключено" else "Отключено",
-                    fontSize = 12.sp,
-                    color = if (connected) GreenColor else GrayColor
-                )
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-
-        if (connected) {
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-
-                Text(
-                    "↓ ${formatSpeed(download)}",
-                    fontSize = 12.sp,
-                    color = TextColor
-                )
-
-                Text(
-                    "↑ ${formatSpeed(upload)}",
-                    fontSize = 12.sp,
-                    color = TextColor
-                )
-            }
-
-        } else {
-
-            Text(
-                "Скорость недоступна",
-                fontSize = 12.sp,
-                color = GrayColor
-            )
-        }
-
-        Spacer(Modifier.height(4.dp))
-
-        Text(
-            "Скачано: ${formatTrafficBytes(downloaded)}",
-            fontSize = 11.sp,
-            color = SecondaryText
-        )
-    }
-}
-
-@Composable
-fun NetworkIpRow(
-    title: String,
-    ip: String,
-    country: String
-) {
-
-    val context = LocalContext.current
-
-    Spacer(Modifier.height(8.dp))
-
-    Column {
-
-        Text(
-            title,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = TextColor
-        )
-
-        Text(
-            "IP: $ip",
-            fontSize = 12.sp,
-            color = TextColor
-        )
-
-        Text(
-            "Страна: $country",
-            fontSize = 11.sp,
-            color = SecondaryText
-        )
-
-        Spacer(Modifier.height(4.dp))
-
-        OutlinedButton(
-            onClick = {
-                copyIp(context, ip)
-            },
-            enabled = ip != "Недоступно" &&
-                    ip != "Определение...",
-            shape = RoundedCornerShape(10.dp),
-            contentPadding = PaddingValues(
-                horizontal = 10.dp,
-                vertical = 4.dp
-            )
-        ) {
-
-            Icon(
-                Icons.Default.ContentCopy,
-                contentDescription = null,
-                modifier = Modifier.size(15.dp)
-            )
-
-            Spacer(Modifier.width(5.dp))
-
-            Text(
-                "Скопировать IP",
-                fontSize = 11.sp
-            )
-        }
-    }
-}
-
-// Экран подробной информации
+// Подробная информация
 
 @Composable
 fun MonitorScreen(
@@ -1566,13 +1395,11 @@ fun MonitorScreen(
             .padding(16.dp)
     ) {
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
 
             IconButton(onClick = onBack) {
                 Icon(
-                    Icons.Default.ArrowBack,
+                    Icons.Outlined.ArrowBack,
                     contentDescription = "Назад",
                     tint = TextColor
                 )
@@ -1594,7 +1421,7 @@ fun MonitorScreen(
                 title = "Всего RAM",
                 value = formatBytes(data.ramTotal),
                 subtitle = "Общий объём оперативной памяти",
-                icon = Icons.Default.Memory,
+                icon = Icons.Outlined.Memory,
                 color = BlueColor
             )
 
@@ -1604,7 +1431,7 @@ fun MonitorScreen(
                 title = "Используется",
                 value = formatBytes(data.ramUsed),
                 subtitle = "Занятая оперативная память",
-                icon = Icons.Default.Memory,
+                icon = Icons.Outlined.Memory,
                 color = BlueColor
             )
 
@@ -1614,7 +1441,7 @@ fun MonitorScreen(
                 title = "Свободно",
                 value = formatBytes(data.ramFree),
                 subtitle = "Доступная оперативная память",
-                icon = Icons.Default.Memory,
+                icon = Icons.Outlined.Memory,
                 color = GreenColor
             )
 
@@ -1624,7 +1451,7 @@ fun MonitorScreen(
                 title = "Всего",
                 value = formatBytes(data.storageTotal),
                 subtitle = "Общий объём накопителя",
-                icon = Icons.Default.Storage,
+                icon = Icons.Outlined.Storage,
                 color = BlueColor
             )
 
@@ -1634,7 +1461,7 @@ fun MonitorScreen(
                 title = "Занято",
                 value = formatBytes(data.storageUsed),
                 subtitle = "Использованное пространство",
-                icon = Icons.Default.Storage,
+                icon = Icons.Outlined.Storage,
                 color = YellowColor
             )
 
@@ -1644,7 +1471,7 @@ fun MonitorScreen(
                 title = "Свободно",
                 value = formatBytes(data.storageFree),
                 subtitle = "Доступное пространство",
-                icon = Icons.Default.Storage,
+                icon = Icons.Outlined.Storage,
                 color = GreenColor
             )
         }
