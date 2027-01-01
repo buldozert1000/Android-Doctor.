@@ -4,6 +4,7 @@ package com.example.androiddoctor
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
@@ -220,23 +221,17 @@ private fun readNetworkSpeed(
             (previous.totalTx - previous.mobileTx).coerceAtLeast(0)
         } else -1
 
-    val wifiDownload =
-        if (oldWifiRx >= 0 && wifiRx >= 0) {
-            calculateSpeed(wifiRx, oldWifiRx)
-        } else 0.0
-
-    val wifiUpload =
-        if (oldWifiTx >= 0 && wifiTx >= 0) {
-            calculateSpeed(wifiTx, oldWifiTx)
-        } else 0.0
-
     return NetworkSpeedData(
         mobileConnected = mobileConnected,
         wifiConnected = wifiConnected,
         mobileDownload = mobileDownload,
         mobileUpload = mobileUpload,
-        wifiDownload = wifiDownload,
-        wifiUpload = wifiUpload,
+        wifiDownload = if (oldWifiRx >= 0) {
+            calculateSpeed(wifiRx, oldWifiRx)
+        } else 0.0,
+        wifiUpload = if (oldWifiTx >= 0) {
+            calculateSpeed(wifiTx, oldWifiTx)
+        } else 0.0,
         mobileRx = mobileRx,
         mobileTx = mobileTx,
         totalRx = totalRx,
@@ -246,7 +241,7 @@ private fun readNetworkSpeed(
     )
 }
 
-// Определение публичного IP
+// Получение публичного IP
 
 private suspend fun getPublicIp(
     network: Network
@@ -552,12 +547,6 @@ fun DoctorScreen() {
         return
     }
 
-    val batteryColor = when {
-        data.battery < 20 -> RedColor
-        data.battery <= 50 -> YellowColor
-        else -> GreenColor
-    }
-
     val problems = buildList {
 
         if (data.battery < 20) {
@@ -637,7 +626,7 @@ fun DoctorScreen() {
             } else {
                 "Обнаружены параметры, требующие внимания"
             },
-            icon = Icons.Outlined.ShieldCheck,
+            icon = Icons.Outlined.CheckCircle,
             color = if (problems.isEmpty()) GreenColor else YellowColor,
             valueColor = if (problems.isEmpty()) GreenColor else YellowColor
         )
@@ -751,6 +740,7 @@ fun SystemResourcesCard(
         Column(Modifier.padding(16.dp)) {
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+
                 Icon(
                     Icons.Outlined.Memory,
                     contentDescription = null,
