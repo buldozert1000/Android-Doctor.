@@ -1616,9 +1616,10 @@ fun DoctorScreen() {
                         Modifier.fillMaxWidth().padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        androidx.compose.foundation.Image(
-                            painter = painterResource(R.mipmap.ic_launcher),
+                        Icon(
+                            Icons.Outlined.PhoneAndroid,
                             contentDescription = "Иконка Android Doctor",
+                            tint = Blue,
                             modifier = Modifier.size(76.dp)
                         )
                         Spacer(Modifier.height(5.dp))
@@ -1650,11 +1651,12 @@ fun DoctorScreen() {
                             Modifier.weight(1f).padding(5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            androidx.compose.foundation.Image(
-                                painter = painterResource(R.mipmap.ic_launcher),
-                                contentDescription = "Иконка Android Doctor",
-                                modifier = Modifier.size(76.dp)
-                            )
+                            Icon(
+                            Icons.Outlined.PhoneAndroid,
+                            contentDescription = "Иконка Android Doctor",
+                            tint = Blue,
+                            modifier = Modifier.size(76.dp)
+                        )
                             Txt("Android Doctor", 18, true)
                             Text(
                                 "Диагностика и оптимизация Android-устройств",
