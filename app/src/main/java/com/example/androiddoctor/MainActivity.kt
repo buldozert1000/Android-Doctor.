@@ -45,15 +45,15 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
-private val BackgroundColor = Color(0xFFF3F6FB)
-private val CardColor = Color.White
-private val BlueColor = Color(0xFF2878E5)
+private val BackgroundColor = Color(0xFFF5F8FE)
+private val CardColor = Color(0xFFFFFFFF)
+private val BlueColor = Color(0xFF3D7EF3)
 private val GreenColor = Color(0xFF20A464)
 private val YellowColor = Color(0xFFFFB52E)
 private val RedColor = Color(0xFFE34B4B)
 private val GrayColor = Color(0xFFDCE1E8)
-private val TextColor = Color(0xFF202938)
-private val SecondaryText = Color(0xFF7A8494)
+private val TextColor = Color(0xFF2C4070)
+private val SecondaryText = Color(0xFF97B3E2)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
