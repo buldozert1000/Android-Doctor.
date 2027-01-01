@@ -839,7 +839,6 @@ fun ResourceItem(
     valueColor: Color = TextColor,
     onClick: (() -> Unit)? = null
 ) {
-
     Row(
         modifier = modifier
             .then(
@@ -847,39 +846,41 @@ fun ResourceItem(
                     Modifier.clickable { onClick() }
                 } else Modifier
             )
-            .padding(horizontal = 8.dp, vertical = 12.dp),
+            .padding(horizontal = 4.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-
         Icon(
             icon,
             contentDescription = null,
             tint = BlueColor,
-            modifier = Modifier.size(34.dp)
+            modifier = Modifier.size(28.dp)
         )
 
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(7.dp))
 
-        Column(Modifier.weight(1f)) {
-
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = TextColor
+                color = TextColor,
+                lineHeight = 15.sp
             )
 
             Text(
                 value,
-                fontSize = 17.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
-                color = valueColor
+                color = valueColor,
+                maxLines = 1,
+                softWrap = false
             )
 
             Text(
                 subtitle,
-                fontSize = 11.sp,
-                color = SecondaryText
+                fontSize = 10.sp,
+                color = SecondaryText,
+                lineHeight = 14.sp
             )
         }
     }
@@ -904,11 +905,9 @@ fun BatteryStatusCard(data: DeviceData) {
         ),
         elevation = CardDefaults.cardElevation(2.dp)
     ) {
-
         Column(Modifier.padding(16.dp)) {
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-
                 Icon(
                     Icons.Outlined.BatteryFull,
                     contentDescription = null,
@@ -916,54 +915,56 @@ fun BatteryStatusCard(data: DeviceData) {
                     modifier = Modifier.size(29.dp)
                 )
 
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
 
                 Text(
                     "Состояние аккумулятора",
-                    fontSize = 19.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextColor
+                    color = TextColor,
+                    maxLines = 1
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
 
-            Row(Modifier.fillMaxWidth()) {
-
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-
                     Icon(
                         Icons.Outlined.BatteryChargingFull,
                         contentDescription = null,
                         tint = BlueColor,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(29.dp)
                     )
 
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(7.dp))
 
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(
                             "Заряд",
-                            fontSize = 15.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = TextColor
                         )
 
                         Text(
                             "${data.battery}%",
-                            fontSize = 22.sp,
+                            fontSize = 21.sp,
                             fontWeight = FontWeight.Bold,
                             color = batteryColor
                         )
 
                         Text(
                             "Уровень заряда",
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             color = SecondaryText
                         )
                     }
@@ -974,38 +975,42 @@ fun BatteryStatusCard(data: DeviceData) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-
                     Icon(
                         Icons.Outlined.Thermostat,
                         contentDescription = null,
                         tint = BlueColor,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(29.dp)
                     )
 
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(7.dp))
 
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(
                             "Температура",
-                            fontSize = 15.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = TextColor
+                            color = TextColor,
+                            maxLines = 1,
+                            softWrap = false
                         )
 
                         Text(
-                            "${data.batteryTemp} °C",
-                            fontSize = 22.sp,
+                            String.format("%.1f °C", data.batteryTemp),
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
-                            color = TextColor
+                            color = TextColor,
+                            maxLines = 1,
+                            softWrap = false
                         )
 
                         Text(
                             "Текущая температура",
-                            fontSize = 11.sp,
-                            color = SecondaryText
+                            fontSize = 10.sp,
+                            color = SecondaryText,
+                            lineHeight = 14.sp
                         )
                     }
                 }
