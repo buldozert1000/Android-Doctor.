@@ -69,10 +69,7 @@ private val GreenBg = Color(0xFFDDF5E0)
 private val PurpleBg = Color(0xFFE9E6FF)
 private val GrayBg = Color(0xFFDCEAF4)
 
-private val FontRegular = FontFamily(
-    Font(R.font.doctor_regular, FontWeight.Normal),
-    Font(R.font.doctor_bold, FontWeight.Bold)
-)
+private val FontRegular = FontFamily.SansSerif
 
 private val CardShape = RoundedCornerShape(22.dp)
 
@@ -1620,7 +1617,7 @@ fun DoctorScreen() {
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         androidx.compose.foundation.Image(
-                            painter = painterResource(R.drawable.android_doctor_icon),
+                            painter = painterResource(R.mipmap.ic_launcher),
                             contentDescription = "Иконка Android Doctor",
                             modifier = Modifier.size(76.dp)
                         )
@@ -1654,7 +1651,7 @@ fun DoctorScreen() {
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             androidx.compose.foundation.Image(
-                                painter = painterResource(R.drawable.android_doctor_icon),
+                                painter = painterResource(R.mipmap.ic_launcher),
                                 contentDescription = "Иконка Android Doctor",
                                 modifier = Modifier.size(76.dp)
                             )
