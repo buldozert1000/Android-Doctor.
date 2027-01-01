@@ -1,15 +1,20 @@
-
 package com.example.androiddoctor
 
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.Manifest
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
+import android.net.wifi.WifiManager
+import android.net.wifi.WifiInfo
+import android.telephony.TelephonyManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -17,9 +22,9 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,46 +36,180 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.io.File
+import org.json.JSONObject
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
-import org.json.JSONObject
 
-// Цветовая палитра
+private val Navy = Color(0xFF071B43)
+private val Blue = Color(0xFF164B83)
+private val Green = Color(0xFF078B24)
+private val Red = Color(0xFFD52B2B)
+private val Yellow = Color(0xFFE7A000)
+private val Page = Color(0xFFEAF2FC)
+private val Line = Color(0xFFB8C8D9)
+private val White = Color.White
+private val GoodBg = Color(0xFFE2F9E5)
+private val BlueBg = Color(0xFFDCEBFF)
+private val GreenBg = Color(0xFFDDF5E0)
+private val PurpleBg = Color(0xFFE9E6FF)
+private val GrayBg = Color(0xFFDCEAF4)
 
-private val BackgroundColor = Color(0xFFF5F8FE)
-private val CardColor = Color(0xFFFFFFFF)
-private val BlueColor = Color(0xFF3D7EF3)
-private val GreenColor = Color(0xFF20A464)
-private val YellowColor = Color(0xFFFFB52E)
-private val RedColor = Color(0xFFE34B4B)
-private val GrayColor = Color(0xFFDCE1E8)
-private val TextColor = Color(0xFF2C4070)
-private val SecondaryText = Color(0xFF647CA8)
-private val DividerColor = Color(0xFFE2EAF7)
+private val FontRegular = FontFamily(
+    Font(R.font.doctor_regular, FontWeight.Normal),
+    Font(R.font.doctor_bold, FontWeight.Bold)
+)
 
-private val CardShape = RoundedCornerShape(26.dp)
+private val CardShape = RoundedCornerShape(22.dp)
 
 class MainActivity : ComponentActivity() {
+    private val wifiLocationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        window.statusBarColor =
+            android.graphics.Color.rgb(234, 242, 252)
+
+        window.navigationBarColor =
+            android.graphics.Color.rgb(234, 242, 252)
+
+        window.decorView.systemUiVisibility =
+            android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+            android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+
         setContent {
-            MaterialTheme {
+            MaterialTheme(
+                typography = Typography().let { t ->
+                    t.copy(
+                        bodyLarge = t.bodyLarge.copy(
+                            fontFamily = FontRegular
+                        ),
+                        bodyMedium = t.bodyMedium.copy(
+                            fontFamily = FontRegular
+                        ),
+                        bodySmall = t.bodySmall.copy(
+                            fontFamily = FontRegular
+                        ),
+                        titleLarge = t.titleLarge.copy(
+                            fontFamily = FontRegular
+                        ),
+                        titleMedium = t.titleMedium.copy(
+                            fontFamily = FontRegular
+                        ),
+                        titleSmall = t.titleSmall.copy(
+                            fontFamily = FontRegular
+                        ),
+                        headlineSmall = t.headlineSmall.copy(
+                            fontFamily = FontRegular
+                        )
+                    )
+                }
+            ) {
                 DoctorScreen()
             }
+        }
+
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            wifiLocationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
         }
     }
 }
 
-// Модели данных
+private data class CpuTimes(
+    val total: Long,
+    val idle: Long
+)
+
+private data class CpuReading(
+    val percent: Int,
+    val isAppProcess: Boolean
+)
+
+private data class ProcessCpuTimes(
+    val cpuMillis: Long,
+    val wallMillis: Long
+)
+
+private fun readProcessCpuTimes(): ProcessCpuTimes {
+    return ProcessCpuTimes(
+        cpuMillis = android.os.Process.getElapsedCpuTime(),
+        wallMillis = android.os.SystemClock.elapsedRealtime()
+    )
+}
+
+private fun calculateProcessCpuUsage(
+    previous: ProcessCpuTimes,
+    current: ProcessCpuTimes
+): Int? {
+    val cpuDelta = current.cpuMillis - previous.cpuMillis
+    val wallDelta = current.wallMillis - previous.wallMillis
+    if (cpuDelta < 0L || wallDelta <= 0L) return null
+
+    // Normalize total app-process CPU time by the device's logical core count.
+    val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+    return ((cpuDelta.toDouble() / (wallDelta * cores) * 100.0)
+        .toInt()).coerceIn(0, 100)
+}
+
+private suspend fun readCpuTimes(): CpuTimes? =
+    withContext(Dispatchers.IO) {
+        try {
+            // Linux/Android exports cumulative CPU counters in the first
+            // line of /proc/stat: cpu user nice system idle iowait ...
+            val line = File("/proc/stat").useLines { lines ->
+                lines.firstOrNull { it.startsWith("cpu ") }
+            } ?: return@withContext null
+
+            val parts = line.trim().split(Regex("\\s+"))
+            if (parts.size < 5 || parts[0] != "cpu") {
+                return@withContext null
+            }
+
+            val values = parts.drop(1).mapNotNull { it.toLongOrNull() }
+            if (values.size < 4) return@withContext null
+
+            val total = values.sum()
+            val idle = values[3] + (values.getOrNull(4) ?: 0L)
+
+            if (total <= 0L) null else CpuTimes(total, idle)
+        } catch (_: SecurityException) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+private fun calculateCpuUsage(
+    previous: CpuTimes,
+    current: CpuTimes
+): Int? {
+    val totalDelta = current.total - previous.total
+    val idleDelta = current.idle - previous.idle
+
+    if (totalDelta <= 0L || idleDelta < 0L) return null
+
+    return (((totalDelta - idleDelta).toDouble() / totalDelta) * 100.0)
+        .toInt()
+        .coerceIn(0, 100)
+}
 
 data class DeviceData(
     val ramTotal: Long,
@@ -88,97 +227,183 @@ data class DeviceData(
     val thermal: String
 )
 
-data class NetworkSpeedData(
-    val mobileConnected: Boolean = false,
-    val wifiConnected: Boolean = false,
-    val mobileDownload: Double = 0.0,
-    val mobileUpload: Double = 0.0,
-    val wifiDownload: Double = 0.0,
-    val wifiUpload: Double = 0.0,
-    val mobileRx: Long = -1,
-    val mobileTx: Long = -1,
+data class NetData(
+    val mobile: Boolean = false,
+    val wifi: Boolean = false,
+    val mDown: Double = 0.0,
+    val mUp: Double = 0.0,
+    val wDown: Double = 0.0,
+    val wUp: Double = 0.0,
+    val mRx: Long = -1,
+    val mTx: Long = -1,
     val totalRx: Long = -1,
     val totalTx: Long = -1,
-    val mobileDownloaded: Long = -1,
-    val wifiDownloaded: Long = -1
+    val mDownloaded: Long = -1,
+    val wDownloaded: Long = -1,
+    val mobileOperator: String = "Оператор не определён",
+    val wifiName: String = "Сеть не определена"
 )
 
-data class NetworkIpInfo(
-    val vpnIp: String = "Определение...",
-    val vpnCountry: String = "Определение..."
+data class IpData(
+    val ip: String = "Определение...",
+    val country: String = "Определение..."
 )
 
-// Форматирование
+private fun bytes(v: Long): String {
+    if (v < 0) return "Недоступно"
 
-private fun formatBytes(bytes: Long): String {
-    if (bytes < 0) return "Недоступно"
+    val g = v / 1073741824.0
 
-    val gb = bytes / 1024.0 / 1024.0 / 1024.0
-
-    return if (gb >= 1) {
-        String.format("%.1f ГБ", gb)
+    return if (g >= 1) {
+        String.format("%.1f ГБ", g)
     } else {
-        String.format("%.0f МБ", bytes / 1024.0 / 1024.0)
+        String.format("%.0f МБ", v / 1048576.0)
     }
 }
 
-private fun formatTrafficBytes(bytes: Long): String {
-    if (bytes < 0) return "Недоступно"
+private fun traffic(v: Long): String {
+    if (v < 0) return "Недоступно"
 
-    val kb = bytes / 1024.0
-    val mb = kb / 1024.0
-    val gb = mb / 1024.0
+    val kb = v / 1024.0
+    val mb = kb / 1024
+    val gb = mb / 1024
 
     return when {
         gb >= 1 -> String.format("%.2f ГБ", gb)
         mb >= 1 -> String.format("%.1f МБ", mb)
         kb >= 1 -> String.format("%.0f КБ", kb)
-        else -> "$bytes Б"
+        else -> "$v Б"
     }
 }
 
-private fun formatSpeed(speed: Double): String {
-    return if (speed >= 1.0) {
-        String.format("%.2f Мбит/с", speed)
+private fun speed(v: Double): String {
+    return if (v >= 1) {
+        String.format("%.1f Мбит/с", v)
     } else {
-        String.format("%.0f Кбит/с", speed * 1000)
+        String.format("%.0f Кбит/с", v * 1000)
     }
 }
 
-// Состояние сетей и скорость
+private fun battery(c: Context): Pair<Int, Float> {
+    val i = c.registerReceiver(
+        null,
+        IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+    )
 
-private fun readNetworkSpeed(
-    context: Context,
-    previous: NetworkSpeedData
-): NetworkSpeedData {
+    val level =
+        i?.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) ?: 0
 
-    val manager =
-        context.getSystemService(Context.CONNECTIVITY_SERVICE)
-                as ConnectivityManager
+    val scale =
+        i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+
+    return (
+        if (scale > 0) level * 100 / scale else 0
+    ).coerceIn(0, 100) to (
+        (i?.getIntExtra(
+            BatteryManager.EXTRA_TEMPERATURE,
+            0
+        ) ?: 0) / 10f
+    )
+}
+
+private fun vpn(c: Context): Boolean = try {
+    val m = c.getSystemService(
+        Context.CONNECTIVITY_SERVICE
+    ) as ConnectivityManager
+
+    val n = m.activeNetwork
+
+    n != null &&
+        m.getNetworkCapabilities(n)?.hasTransport(
+            NetworkCapabilities.TRANSPORT_VPN
+        ) == true
+} catch (_: Exception) {
+    false
+}
+
+private fun device(c: Context): DeviceData {
+    val am = c.getSystemService(
+        Context.ACTIVITY_SERVICE
+    ) as ActivityManager
+
+    val mi = ActivityManager.MemoryInfo()
+    am.getMemoryInfo(mi)
+
+    val st = android.os.StatFs(
+        android.os.Environment.getDataDirectory().path
+    )
+
+    val (b, t) = battery(c)
+
+    val pm = c.getSystemService(
+        Context.POWER_SERVICE
+    ) as PowerManager
+
+    val thermal =
+        if (Build.VERSION.SDK_INT >= 29) {
+            when (pm.currentThermalStatus) {
+                0 -> "Нормальное"
+                1 -> "Низкая нагрузка"
+                2 -> "Умеренный нагрев"
+                3 -> "Сильный нагрев"
+                4 -> "Критический нагрев"
+                5 -> "Аварийный нагрев"
+                6 -> "Перегрев"
+                else -> "Неизвестно"
+            }
+        } else {
+            "Недоступно"
+        }
+
+    val s = SystemClock.elapsedRealtime() / 1000
+
+    return DeviceData(
+        mi.totalMem,
+        mi.totalMem - mi.availMem,
+        mi.availMem,
+        st.totalBytes,
+        st.totalBytes - st.availableBytes,
+        st.availableBytes,
+        b,
+        t,
+        vpn(c),
+        Build.SUPPORTED_ABIS.firstOrNull() ?: "Неизвестно",
+        Runtime.getRuntime().availableProcessors(),
+        "${s / 3600} ч ${(s % 3600) / 60} мин",
+        thermal
+    )
+}
+
+private fun net(
+    c: Context,
+    previous: NetData
+): NetData {
+
+    val cm = c.getSystemService(
+        Context.CONNECTIVITY_SERVICE
+    ) as ConnectivityManager
 
     var mobileConnected = false
     var wifiConnected = false
 
-    try {
-        for (network in manager.allNetworks) {
-            val capabilities =
-                manager.getNetworkCapabilities(network) ?: continue
+    cm.allNetworks.forEach { network ->
+        val capabilities = cm.getNetworkCapabilities(network)
 
-            if (capabilities.hasTransport(
-                    NetworkCapabilities.TRANSPORT_CELLULAR
-                )
-            ) {
-                mobileConnected = true
-            }
-
-            if (capabilities.hasTransport(
-                    NetworkCapabilities.TRANSPORT_WIFI
-                )
-            ) {
-                wifiConnected = true
-            }
+        if (
+            capabilities?.hasTransport(
+                NetworkCapabilities.TRANSPORT_CELLULAR
+            ) == true
+        ) {
+            mobileConnected = true
         }
-    } catch (_: Exception) {
+
+        if (
+            capabilities?.hasTransport(
+                NetworkCapabilities.TRANSPORT_WIFI
+            ) == true
+        ) {
+            wifiConnected = true
+        }
     }
 
     val mobileRx = TrafficStats.getMobileRxBytes()
@@ -186,1289 +411,1391 @@ private fun readNetworkSpeed(
     val totalRx = TrafficStats.getTotalRxBytes()
     val totalTx = TrafficStats.getTotalTxBytes()
 
-    fun calculateSpeed(current: Long, old: Long): Double {
-        if (current < 0 || old < 0 || current < old) return 0.0
-        return (current - old) * 8.0 / 1_000_000.0
+    val mobileOperator = try {
+        val telephony = c.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+        telephony.networkOperatorName
+            .takeIf { it.isNotBlank() }
+            ?: "Оператор не определён"
+    } catch (_: Exception) {
+        "Оператор не определён"
     }
 
-    val mobileDownload =
-        if (previous.mobileRx >= 0) {
-            calculateSpeed(mobileRx, previous.mobileRx)
-        } else 0.0
+    val wifiName = try {
+        if (!wifiConnected ||
+            c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
+                PackageManager.PERMISSION_GRANTED
+        ) {
+            "Сеть не определена"
+        } else {
+            // Android 10+ exposes the current Wi-Fi details through the active
+            // network capabilities. Keep WifiManager as a compatibility fallback.
+            val activeWifiInfo = cm.allNetworks
+                .asSequence()
+                .mapNotNull { cm.getNetworkCapabilities(it) }
+                .firstOrNull {
+                    it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                }
+                ?.transportInfo as? WifiInfo
 
-    val mobileUpload =
-        if (previous.mobileTx >= 0) {
-            calculateSpeed(mobileTx, previous.mobileTx)
-        } else 0.0
+            val wifiManager = c.applicationContext
+                .getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val rawSsid = activeWifiInfo?.ssid
+                ?: wifiManager.connectionInfo?.ssid
+
+            rawSsid
+                ?.removePrefix("\"")
+                ?.removeSuffix("\"")
+                ?.takeIf {
+                    it.isNotBlank() &&
+                        it != "<unknown ssid>" &&
+                        it != "0x" &&
+                        it != "unknown"
+                }
+                ?: "Сеть не определена"
+        }
+    } catch (_: SecurityException) {
+        "Нет разрешения на определение Wi-Fi"
+    } catch (_: Exception) {
+        "Сеть не определена"
+    }
+
+    fun rate(current: Long, old: Long): Double {
+        return if (
+            current >= 0 &&
+            old >= 0 &&
+            current >= old
+        ) {
+            (current - old) * 8.0 / 1_000_000.0
+        } else {
+            0.0
+        }
+    }
 
     val wifiRx =
         if (totalRx >= 0 && mobileRx >= 0) {
-            (totalRx - mobileRx).coerceAtLeast(0)
-        } else -1
+            totalRx - mobileRx
+        } else {
+            -1L
+        }
 
     val wifiTx =
         if (totalTx >= 0 && mobileTx >= 0) {
-            (totalTx - mobileTx).coerceAtLeast(0)
-        } else -1
+            totalTx - mobileTx
+        } else {
+            -1L
+        }
 
     val oldWifiRx =
-        if (previous.totalRx >= 0 && previous.mobileRx >= 0) {
-            (previous.totalRx - previous.mobileRx).coerceAtLeast(0)
-        } else -1
+        if (previous.totalRx >= 0 && previous.mRx >= 0) {
+            previous.totalRx - previous.mRx
+        } else {
+            -1L
+        }
 
     val oldWifiTx =
-        if (previous.totalTx >= 0 && previous.mobileTx >= 0) {
-            (previous.totalTx - previous.mobileTx).coerceAtLeast(0)
-        } else -1
+        if (previous.totalTx >= 0 && previous.mTx >= 0) {
+            previous.totalTx - previous.mTx
+        } else {
+            -1L
+        }
 
-    return NetworkSpeedData(
-        mobileConnected = mobileConnected,
-        wifiConnected = wifiConnected,
-        mobileDownload = mobileDownload,
-        mobileUpload = mobileUpload,
-        wifiDownload = if (oldWifiRx >= 0) {
-            calculateSpeed(wifiRx, oldWifiRx)
-        } else 0.0,
-        wifiUpload = if (oldWifiTx >= 0) {
-            calculateSpeed(wifiTx, oldWifiTx)
-        } else 0.0,
-        mobileRx = mobileRx,
-        mobileTx = mobileTx,
-        totalRx = totalRx,
-        totalTx = totalTx,
-        mobileDownloaded = mobileRx,
-        wifiDownloaded = wifiRx
+    return NetData(
+        mobileConnected,
+        wifiConnected,
+        rate(mobileRx, previous.mRx),
+        rate(mobileTx, previous.mTx),
+        rate(wifiRx, oldWifiRx),
+        rate(wifiTx, oldWifiTx),
+        mobileRx,
+        mobileTx,
+        totalRx,
+        totalTx,
+        mobileRx,
+        wifiRx,
+        mobileOperator,
+        wifiName
     )
 }
 
-// Получение публичного IP
+private suspend fun ipInfo(): IpData =
+    withContext(Dispatchers.IO) {
+        fun readFrom(url: String): IpData? {
+            var connection: HttpsURLConnection? = null
 
-private suspend fun getPublicIp(
-    network: Network
-): Pair<String, String> {
-
-    return withContext(Dispatchers.IO) {
-        var connection: HttpsURLConnection? = null
-
-        try {
-            connection = network.openConnection(
-                URL("https://ipwho.is/")
-            ) as HttpsURLConnection
-
-            connection.connectTimeout = 5000
-            connection.readTimeout = 5000
-            connection.requestMethod = "GET"
-
-            val response =
-                connection.inputStream.bufferedReader().use {
-                    it.readText()
+            return try {
+                // Use Android's normal default network. This works with Wi-Fi,
+                // mobile data, and VPN without binding the request to a Network.
+                connection = (URL(url).openConnection() as HttpsURLConnection).apply {
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "AndroidDoctor/1.5")
                 }
 
-            val json = JSONObject(response)
+                val response = connection.inputStream.bufferedReader().use {
+                    it.readText()
+                }
+                val json = JSONObject(response)
 
-            if (json.optBoolean("success", false)) {
-                Pair(
-                    json.optString("ip", "Недоступно"),
-                    json.optString("country", "Недоступно")
-                )
-            } else {
-                Pair("Недоступно", "Недоступно")
+                val ipAddress = json.optString("ip")
+                    .takeIf { it.isNotBlank() && it != "null" }
+                val countryName = json.optString("country")
+                    .takeIf { it.isNotBlank() && it != "null" }
+
+                if (ipAddress != null) {
+                    IpData(
+                        ip = ipAddress,
+                        country = countryName ?: "Страна не определена"
+                    )
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                connection?.disconnect()
             }
-
-        } catch (_: Exception) {
-            Pair("Недоступно", "Недоступно")
-        } finally {
-            connection?.disconnect()
         }
+
+        // Primary provider, then an independent fallback in case the first
+        // service is unavailable on a particular carrier or Wi-Fi network.
+        readFrom("https://ipwho.is/")?.let {
+            return@withContext it
+        }
+
+        readFrom("https://ipapi.co/json/")?.let {
+            return@withContext it
+        }
+
+        IpData("Недоступно", "Недоступно")
     }
-}
 
-private suspend fun readNetworkIpInfo(
-    context: Context
-): NetworkIpInfo {
-
-    val manager =
-        context.getSystemService(Context.CONNECTIVITY_SERVICE)
-                as ConnectivityManager
-
-    return try {
-        val activeNetwork = manager.activeNetwork
-
-        if (activeNetwork == null) {
-            return NetworkIpInfo(
-                vpnIp = "Недоступно",
-                vpnCountry = "Недоступно"
-            )
-        }
-
-        val capabilities =
-            manager.getNetworkCapabilities(activeNetwork)
-
-        if (
-            capabilities?.hasTransport(
-                NetworkCapabilities.TRANSPORT_VPN
-            ) != true
-        ) {
-            return NetworkIpInfo(
-                vpnIp = "VPN не подключен",
-                vpnCountry = "Недоступно"
-            )
-        }
-
-        val result = getPublicIp(activeNetwork)
-
-        NetworkIpInfo(
-            vpnIp = result.first,
-            vpnCountry = result.second
-        )
-
-    } catch (_: Exception) {
-        NetworkIpInfo(
-            vpnIp = "Недоступно",
-            vpnCountry = "Недоступно"
-        )
-    }
-}
-
-private fun copyIp(context: Context, ip: String) {
+private fun copy(c: Context, s: String) {
     if (
-        ip == "Недоступно" ||
-        ip == "Определение..." ||
-        ip == "VPN не подключен" ||
-        ip.isBlank()
+        s.isBlank() ||
+        s == "Недоступно" ||
+        s == "Определение..."
     ) {
         Toast.makeText(
-            context,
+            c,
             "IP-адрес недоступен",
             Toast.LENGTH_SHORT
         ).show()
         return
     }
 
-    val clipboard =
-        context.getSystemService(Context.CLIPBOARD_SERVICE)
-                as ClipboardManager
+    val clipboard = c.getSystemService(
+        Context.CLIPBOARD_SERVICE
+    ) as ClipboardManager
 
     clipboard.setPrimaryClip(
-        ClipData.newPlainText("VPN IP", ip)
+        ClipData.newPlainText("IP", s)
     )
 
     Toast.makeText(
-        context,
+        c,
         "IP-адрес скопирован",
         Toast.LENGTH_SHORT
     ).show()
 }
 
-// Батарея
-
-private fun readBattery(context: Context): Pair<Int, Float> {
-
-    val intent = context.registerReceiver(
-        null,
-        IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+@Composable
+private fun Txt(
+    s: String,
+    size: Int = 14,
+    bold: Boolean = false,
+    color: Color = Navy,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        s,
+        modifier,
+        fontSize = size.sp,
+        fontWeight = if (bold) {
+            FontWeight.Bold
+        } else {
+            FontWeight.Normal
+        },
+        color = color,
+        fontFamily = FontRegular,
+        lineHeight = (size + 3).sp
     )
-
-    val level =
-        intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) ?: 0
-
-    val scale =
-        intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-
-    val battery =
-        if (scale > 0) level * 100 / scale else 0
-
-    val temperature =
-        (intent?.getIntExtra(
-            BatteryManager.EXTRA_TEMPERATURE,
-            0
-        ) ?: 0) / 10f
-
-    return battery.coerceIn(0, 100) to temperature
 }
 
-// VPN
+@Composable
+private fun Panel(
+    title: String,
+    icon: ImageVector,
+    header: Color,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = CardShape,
+        colors = CardDefaults.cardColors(
+            containerColor = White
+        ),
+        elevation = CardDefaults.cardElevation(3.dp)
+    ) {
+        Column {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(header)
+                    .padding(
+                        horizontal = 16.dp,
+                        vertical = 9.dp
+                    ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    icon,
+                    null,
+                    tint = Blue,
+                    modifier = Modifier.size(38.dp)
+                )
 
-private fun isVpnActive(context: Context): Boolean {
-    return try {
-        val manager =
-            context.getSystemService(Context.CONNECTIVITY_SERVICE)
-                    as ConnectivityManager
+                Spacer(Modifier.width(12.dp))
 
-        val network = manager.activeNetwork ?: return false
+                Txt(title, 21, true)
+            }
 
-        val capabilities =
-            manager.getNetworkCapabilities(network) ?: return false
-
-        capabilities.hasTransport(
-            NetworkCapabilities.TRANSPORT_VPN
-        )
-    } catch (_: Exception) {
-        false
+            Column(
+                Modifier.padding(
+                    horizontal = 14.dp,
+                    vertical = 7.dp
+                ),
+                content = content
+            )
+        }
     }
 }
 
-// Информация об устройстве
-
-private fun readDeviceData(context: Context): DeviceData {
-
-    val activityManager =
-        context.getSystemService(Context.ACTIVITY_SERVICE)
-                as android.app.ActivityManager
-
-    val memoryInfo =
-        android.app.ActivityManager.MemoryInfo()
-
-    activityManager.getMemoryInfo(memoryInfo)
-
-    val ramTotal = memoryInfo.totalMem
-    val ramFree = memoryInfo.availMem
-    val ramUsed = (ramTotal - ramFree).coerceAtLeast(0)
-
-    val storageStats = android.os.StatFs(
-        android.os.Environment.getDataDirectory().path
-    )
-
-    val storageTotal = storageStats.totalBytes
-    val storageFree = storageStats.availableBytes
-    val storageUsed = storageTotal - storageFree
-
-    val (battery, batteryTemp) = readBattery(context)
-
-    val powerManager =
-        context.getSystemService(Context.POWER_SERVICE)
-                as PowerManager
-
-    val thermal =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            when (powerManager.currentThermalStatus) {
-                PowerManager.THERMAL_STATUS_NONE ->
-                    "Нормальная"
-
-                PowerManager.THERMAL_STATUS_LIGHT ->
-                    "Низкая нагрузка"
-
-                PowerManager.THERMAL_STATUS_MODERATE ->
-                    "Умеренный нагрев"
-
-                PowerManager.THERMAL_STATUS_SEVERE ->
-                    "Сильный нагрев"
-
-                PowerManager.THERMAL_STATUS_CRITICAL ->
-                    "Критический нагрев"
-
-                PowerManager.THERMAL_STATUS_EMERGENCY ->
-                    "Аварийный нагрев"
-
-                PowerManager.THERMAL_STATUS_SHUTDOWN ->
-                    "Перегрев"
-
-                else -> "Неизвестно"
-            }
-        } else {
-            "Недоступно"
-        }
-
-    val uptimeSeconds = SystemClock.elapsedRealtime() / 1000
-    val hours = uptimeSeconds / 3600
-    val minutes = (uptimeSeconds % 3600) / 60
-
-    return DeviceData(
-        ramTotal = ramTotal,
-        ramUsed = ramUsed,
-        ramFree = ramFree,
-        storageTotal = storageTotal,
-        storageUsed = storageUsed,
-        storageFree = storageFree,
-        battery = battery,
-        batteryTemp = batteryTemp,
-        vpn = isVpnActive(context),
-        cpuArchitecture =
-            Build.SUPPORTED_ABIS.firstOrNull() ?: "Неизвестно",
-        cpuCores = Runtime.getRuntime().availableProcessors(),
-        uptime = "$hours ч $minutes мин",
-        thermal = thermal
+@Composable
+private fun Rule() {
+    Spacer(
+        Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(Line)
     )
 }
 
-// Главный экран
+@Composable
+private fun Meter(
+    p: Int,
+    color: Color = Green,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier
+            .height(13.dp)
+            .background(
+                Color(0xFFD0D9E7),
+                RoundedCornerShape(20.dp)
+            )
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(
+                    p.coerceIn(0, 100) / 100f
+                )
+                .fillMaxHeight()
+                .background(
+                    color,
+                    RoundedCornerShape(20.dp)
+                )
+        )
+    }
+}
+
+@Composable
+private fun CircleMeter(
+    percent: Int?,
+    color: Color = Green,
+    size: androidx.compose.ui.unit.Dp = 58.dp
+) {
+    Box(
+        modifier = Modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        CircularProgressIndicator(
+            progress = (percent ?: 0).coerceIn(0, 100) / 100f,
+            modifier = Modifier.fillMaxSize(),
+            color = color,
+            trackColor = Color(0xFFDCE6F3),
+            strokeWidth = 5.dp
+        )
+        Text(
+            percent?.let { "$it%" } ?: "—",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = color,
+            fontFamily = FontRegular,
+            maxLines = 1
+        )
+    }
+}
+
+private fun Modifier.iconGlow(): Modifier = this.drawBehind {
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0x443B82F6),
+                Color(0x1C3B82F6),
+                Color.Transparent
+            ),
+            radius = size.minDimension * 1.05f
+        )
+    )
+}
+
+@Composable
+private fun ResourceIcon(
+    icon: ImageVector,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.size(48.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Blue,
+            modifier = Modifier.size(36.dp)
+        )
+    }
+}
+
+@Composable
+private fun DetailRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    value: String,
+    percent: Int? = null,
+    valueColor: Color = Navy,
+    showDivider: Boolean = true
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = 0.dp,
+                vertical = 7.dp
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 76.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ResourceIcon(icon)
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.width(1.dp).height(44.dp).background(Line))
+            Spacer(Modifier.width(12.dp))
+
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Navy,
+                    fontFamily = FontRegular,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                if (percent != null) {
+                    Text(
+                        subtitle,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = Navy,
+                        fontFamily = FontRegular,
+                        maxLines = 2
+                    )
+                } else {
+                    Text(
+                        subtitle,
+                        fontSize = 12.sp,
+                        lineHeight = 15.sp,
+                        color = Navy,
+                        fontFamily = FontRegular,
+                        maxLines = 2
+                    )
+                }
+            }
+
+            if (percent != null) {
+                Spacer(Modifier.width(6.dp))
+                CircleMeter(
+                    percent = percent,
+                    color = when {
+                        percent >= 85 -> Red
+                        percent >= 65 -> Yellow
+                        else -> Green
+                    },
+                    size = 56.dp
+                )
+            } else {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    value,
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = valueColor,
+                    fontFamily = FontRegular,
+                    modifier = Modifier.widthIn(max = 132.dp),
+                    textAlign = TextAlign.End,
+                    maxLines = 2
+                )
+            }
+        }
+        if (showDivider) Rule()
+    }
+}
+
+@Composable
+private fun ProcessorRow(
+    cores: Int,
+    architecture: String,
+    usage: CpuReading?
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 7.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 76.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ResourceIcon(Icons.Outlined.DeveloperBoard)
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .width(1.dp)
+                    .height(48.dp)
+                    .background(Line)
+            )
+            Spacer(Modifier.width(12.dp))
+
+            Column(Modifier.weight(1f)) {
+                Txt("Процессор", 16, true)
+                Text(
+                    "$cores ядер",
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
+                    color = Navy,
+                    fontFamily = FontRegular
+                )
+                Text(
+                    architecture,
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
+                    color = Navy,
+                    fontFamily = FontRegular,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            Spacer(Modifier.width(8.dp))
+            CircleMeter(
+                percent = usage?.percent,
+                color = when {
+                    usage == null -> Color(0xFF9AA8B8)
+                    usage.percent >= 85 -> Red
+                    usage.percent >= 65 -> Yellow
+                    else -> Green
+                },
+                size = 56.dp
+            )
+        }
+    }
+    Rule()
+}
+
+/*
+ * Адаптивная карточка состояния устройства.
+ * На узком экране проверки располагаются ниже
+ * заголовка диагностики, а не сжимаются в три колонки.
+ */
+@Composable
+private fun DeviceStatusCard(
+    issues: List<String>,
+    batteryOk: Boolean,
+    memoryOk: Boolean,
+    hot: Boolean
+) {
+    val ok = issues.isEmpty()
+
+    val checks = listOf(
+        "Аккумулятор — ${
+            if (batteryOk) "в норме" else "требует внимания"
+        }",
+        "Память — ${
+            if (memoryOk) "в норме" else "высокая загрузка"
+        }",
+        "Система — ${
+            if (hot) "нагрев повышен" else "без перегрева"
+        }"
+    )
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = CardShape,
+        colors = CardDefaults.cardColors(
+            containerColor = GoodBg
+        ),
+        elevation = CardDefaults.cardElevation(3.dp)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Outlined.MonitorHeart,
+                    null,
+                    tint = Green,
+                    modifier = Modifier.size(48.dp)
+                )
+
+                Spacer(Modifier.width(12.dp))
+
+                Column(Modifier.weight(1f)) {
+                    Txt("Состояние устройства", 19, true)
+
+                    Txt(
+                        if (ok) "Всё в порядке" else "Есть замечания",
+                        21,
+                        true,
+                        if (ok) Green else Yellow
+                    )
+
+                    Txt(
+                        if (ok) {
+                            "Критических проблем не обнаружено"
+                        } else {
+                            "Обнаружены параметры, требующие внимания"
+                        },
+                        12
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = White
+                ),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                BoxWithConstraints(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp)
+                ) {
+                    if (maxWidth < 370.dp) {
+
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment =
+                                    Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Outlined.AssignmentTurnedIn,
+                                    null,
+                                    tint = Green,
+                                    modifier = Modifier.size(35.dp).iconGlow()
+                                )
+
+                                Spacer(Modifier.width(8.dp))
+
+                                Txt(
+                                    "Результат диагностики",
+                                    15,
+                                    true,
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                Column(
+                                    horizontalAlignment =
+                                        Alignment.CenterHorizontally
+                                ) {
+                                    Txt("Проблем:", 12, true)
+
+                                    Txt(
+                                        "${issues.size}",
+                                        20,
+                                        true,
+                                        if (ok) Green else Yellow
+                                    )
+                                }
+                            }
+
+                            checks.forEach { item ->
+                                Row(
+                                    verticalAlignment =
+                                        Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        if (ok) {
+                                            Icons.Outlined.CheckCircle
+                                        } else {
+                                            Icons.Outlined.Info
+                                        },
+                                        null,
+                                        tint = if (ok) Green else Yellow,
+                                        modifier = Modifier.size(26.dp).iconGlow()
+                                    )
+
+                                    Spacer(Modifier.width(7.dp))
+
+                                    Txt(item, 12, true)
+                                }
+                            }
+                        }
+
+                    } else {
+
+                        Row(
+                            verticalAlignment =
+                                Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Outlined.AssignmentTurnedIn,
+                                null,
+                                tint = Green,
+                                modifier = Modifier.size(38.dp).iconGlow()
+                            )
+
+                            Spacer(Modifier.width(7.dp))
+
+                            Txt(
+                                "Результат диагностики",
+                                14,
+                                true,
+                                modifier = Modifier.weight(1.2f)
+                            )
+
+                            Box(
+                                Modifier
+                                    .width(1.dp)
+                                    .height(58.dp)
+                                    .background(Line)
+                            )
+
+                            Column(
+                                Modifier
+                                    .weight(2f)
+                                    .padding(horizontal = 8.dp)
+                            ) {
+                                checks.forEach { item ->
+                                    Row(
+                                        verticalAlignment =
+                                            Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            if (ok) {
+                                                Icons.Outlined.CheckCircle
+                                            } else {
+                                                Icons.Outlined.Info
+                                            },
+                                            null,
+                                            tint = if (ok) Green else Yellow,
+                                            modifier = Modifier.size(21.dp).iconGlow()
+                                        )
+
+                                        Spacer(Modifier.width(4.dp))
+
+                                        Txt(item, 11, true)
+                                    }
+                                }
+                            }
+
+                            Box(
+                                Modifier
+                                    .width(1.dp)
+                                    .height(58.dp)
+                                    .background(Line)
+                            )
+
+                            Column(
+                                Modifier.weight(0.7f),
+                                horizontalAlignment =
+                                    Alignment.CenterHorizontally
+                            ) {
+                                Txt("Проблем:", 12, true)
+
+                                Txt(
+                                    "${issues.size}",
+                                    21,
+                                    true,
+                                    if (ok) Green else Yellow
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun DoctorScreen() {
+    val c = LocalContext.current
 
-    val context = LocalContext.current
-
-    var data by remember {
-        mutableStateOf(readDeviceData(context))
+    var d by remember {
+        mutableStateOf(device(c))
     }
 
-    var networkSpeed by remember {
-        mutableStateOf(NetworkSpeedData())
+    var n by remember {
+        mutableStateOf(NetData())
     }
 
-    var networkIp by remember {
-        mutableStateOf(NetworkIpInfo())
+    var ip by remember {
+        mutableStateOf(IpData())
     }
 
-    var selectedScreen by remember {
-        mutableStateOf("")
+    var cpuUsage by remember {
+        mutableStateOf<CpuReading?>(null)
     }
 
     LaunchedEffect(Unit) {
         while (true) {
-            data = readDeviceData(context)
+            d = device(c)
             delay(3000)
         }
     }
 
     LaunchedEffect(Unit) {
+        var previousSystem: CpuTimes? = null
+        var previousProcess = readProcessCpuTimes()
+
         while (true) {
-            networkSpeed = readNetworkSpeed(
-                context,
-                networkSpeed
-            )
+            val currentSystem = readCpuTimes()
+            val currentProcess = readProcessCpuTimes()
+
+            val oldSystem = previousSystem
+            val systemPercent = if (oldSystem != null && currentSystem != null) {
+                calculateCpuUsage(oldSystem, currentSystem)
+            } else {
+                null
+            }
+
+            if (systemPercent != null) {
+                cpuUsage = CpuReading(systemPercent, isAppProcess = false)
+            } else {
+                // Some Android builds restrict /proc/stat. In that case show
+                // the app's own CPU share, clearly labeled as app load.
+                val appPercent = calculateProcessCpuUsage(
+                    previousProcess,
+                    currentProcess
+                )
+                cpuUsage = appPercent?.let {
+                    CpuReading(it, isAppProcess = true)
+                }
+            }
+
+            previousSystem = currentSystem
+            previousProcess = currentProcess
             delay(1000)
         }
     }
 
     LaunchedEffect(Unit) {
         while (true) {
-            networkIp = readNetworkIpInfo(context)
+            n = net(c, n)
+            delay(1000)
+        }
+    }
+
+    // Resolve the public IP through the currently active default network,
+    // whether it is a regular connection or a VPN connection.
+    LaunchedEffect(Unit) {
+        val cm = c.getSystemService(
+            Context.CONNECTIVITY_SERVICE
+        ) as ConnectivityManager
+
+        while (true) {
+            ip = ipInfo()
             delay(60000)
         }
     }
 
-    if (selectedScreen.isNotEmpty()) {
-        MonitorScreen(
-            title = selectedScreen,
-            data = data,
-            onBack = { selectedScreen = "" }
-        )
-        return
-    }
-
-    val problems = buildList {
-
-        if (data.battery < 20) {
-            add(
-                "Низкий заряд аккумулятора. " +
-                "Рекомендуется подключить зарядное устройство."
-            )
+    val ramPct =
+        if (d.ramTotal > 0) {
+            (d.ramUsed * 100 / d.ramTotal).toInt()
+        } else {
+            0
         }
 
-        if (data.batteryTemp >= 45f) {
-            add(
-                "Повышенная температура аккумулятора. " +
-                "Дайте устройству остыть."
-            )
+    val diskPct =
+        if (d.storageTotal > 0) {
+            (d.storageUsed * 100 / d.storageTotal).toInt()
+        } else {
+            0
         }
 
-        if (
-            data.ramTotal > 0 &&
-            data.ramUsed.toFloat() / data.ramTotal > 0.9f
-        ) {
-            add(
-                "Оперативная память сильно занята. " +
-                "Возможны замедления."
-            )
+    val hot =
+        d.thermal.contains("Сильный") ||
+        d.thermal.contains("Критический") ||
+        d.thermal.contains("Аварийный") ||
+        d.thermal == "Перегрев"
+
+    val issues = buildList {
+        if (d.battery < 20) {
+            add("Аккумулятор — низкий заряд")
         }
 
-        if (
-            data.storageTotal > 0 &&
-            data.storageFree.toFloat() /
-            data.storageTotal < 0.1f
-        ) {
-            add("Мало свободного места в накопителе.")
+        if (d.batteryTemp >= 45) {
+            add("Аккумулятор — повышенная температура")
+        }
+
+        if (ramPct > 90) {
+            add("Память — высокая загрузка")
         }
 
         if (
-            data.thermal.contains("Сильный") ||
-            data.thermal.contains("Критический") ||
-            data.thermal.contains("Аварийный") ||
-            data.thermal == "Перегрев"
+            d.storageTotal > 0 &&
+            d.storageFree.toDouble() / d.storageTotal < 0.1
         ) {
-            add("Система сообщает о повышенном нагреве устройства.")
+            add("Накопитель — мало свободного места")
+        }
+
+        if (hot) {
+            add("Система — повышенный нагрев")
         }
     }
 
     Column(
-        modifier = Modifier
+        Modifier
             .fillMaxSize()
-            .background(BackgroundColor)
+            .background(Page)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 18.dp)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
 
-        Text(
-            "Android Doctor",
-            fontSize = 27.sp,
-            fontWeight = FontWeight.Bold,
-            color = TextColor
+        DeviceStatusCard(
+            issues = issues,
+            batteryOk = d.battery >= 20 && d.batteryTemp < 45,
+            memoryOk = ramPct <= 90,
+            hot = hot
         )
 
-        Text(
-            "Диагностика устройства",
-            fontSize = 14.sp,
-            color = SecondaryText
-        )
-
-        Spacer(Modifier.height(18.dp))
-
-        InfoCard(
-            title = "Состояние устройства",
-            value = if (problems.isEmpty()) {
-                "Всё в порядке"
-            } else {
-                "Есть замечания"
-            },
-            subtitle = if (problems.isEmpty()) {
-                "Критических проблем не обнаружено"
-            } else {
-                "Обнаружены параметры, требующие внимания"
-            },
-            icon = Icons.Outlined.CheckCircle,
-            color = if (problems.isEmpty()) GreenColor else YellowColor,
-            valueColor = if (problems.isEmpty()) GreenColor else YellowColor
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        SystemResourcesCard(
-            data = data,
-            onRamClick = {
-                selectedScreen = "Оперативная память"
-            },
-            onStorageClick = {
-                selectedScreen = "Накопитель"
-            }
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        BatteryStatusCard(data)
-
-        Spacer(Modifier.height(14.dp))
-
-        VpnCard(
-            data = data,
-            networkIp = networkIp
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        NetworkSpeedCard(networkSpeed)
-
-        Spacer(Modifier.height(14.dp))
-
-        InfoCard(
-            title = "Время работы",
-            value = data.uptime,
-            subtitle = "После последней перезагрузки",
-            icon = Icons.Outlined.Schedule,
-            color = BlueColor
-        )
-
-        Spacer(Modifier.height(18.dp))
-
-        Text(
-            "Результат диагностики",
-            fontSize = 19.sp,
-            fontWeight = FontWeight.Bold,
-            color = TextColor
-        )
-
-        Spacer(Modifier.height(10.dp))
-
-        if (problems.isEmpty()) {
-            InfoCard(
-                title = "Проблем не обнаружено",
-                value = "Устройство работает нормально",
-                subtitle = "",
-                icon = Icons.Outlined.CheckCircle,
-                color = GreenColor
+        Panel(
+            "Системные ресурсы",
+            Icons.Outlined.Layers,
+            BlueBg
+        ) {
+            DetailRow(
+                Icons.Outlined.Memory,
+                "Оперативная память",
+                "Всего: ${bytes(d.ramTotal)}\nИспользует: ${bytes(d.ramUsed)}",
+                "",
+                ramPct
             )
-        } else {
-            problems.forEach { problem ->
-                InfoCard(
-                    title = "Обнаружено замечание",
-                    value = problem,
-                    subtitle = "Рекомендация по результатам проверки",
-                    icon = Icons.Outlined.Warning,
-                    color = YellowColor
-                )
 
-                Spacer(Modifier.height(8.dp))
-            }
+            DetailRow(
+                Icons.Outlined.Storage,
+                "Накопитель",
+                "Всего: ${bytes(d.storageTotal)}\nИспользует: ${bytes(d.storageUsed)}",
+                "",
+                diskPct
+            )
+
+            ProcessorRow(
+                cores = d.cpuCores,
+                architecture = d.cpuArchitecture,
+                usage = cpuUsage
+            )
+
+            DetailRow(
+                Icons.Outlined.LocalFireDepartment,
+                "Нагрев системы",
+                "Тепловое состояние",
+                d.thermal,
+                valueColor = if (hot) Red else Green,
+                showDivider = false
+            )
         }
 
-        Spacer(Modifier.height(14.dp))
+        Panel(
+            "Состояние аккумулятора",
+            Icons.Outlined.BatteryChargingFull,
+            GreenBg
+        ) {
+            val bc = when {
+                d.battery < 20 -> Red
+                d.battery <= 50 -> Yellow
+                else -> Green
+            }
 
-        InfoCard(
-            title = "О приложении",
-            value = "Android Doctor",
-            subtitle =
-                "Версия 1.5\n" +
-                "Дата обновления: 31.12.2026\n" +
-                "Разработчик: Dmitry Pakhomov\n" +
-                "Тестировщик: Dmitry Zaytsev",
-            icon = Icons.Outlined.Info,
-            color = BlueColor
-        )
-
-        Spacer(Modifier.height(20.dp))
-    }
-}
-
-// Системные ресурсы
-
-@Composable
-fun SystemResourcesCard(
-    data: DeviceData,
-    onRamClick: () -> Unit,
-    onStorageClick: () -> Unit
-) {
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = CardShape,
-        colors = CardDefaults.cardColors(
-            containerColor = CardColor
-        ),
-        elevation = CardDefaults.cardElevation(2.dp)
-    ) {
-
-        Column(Modifier.padding(16.dp)) {
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Icon(
-                    Icons.Outlined.Memory,
-                    contentDescription = null,
-                    tint = BlueColor,
-                    modifier = Modifier.size(30.dp)
-                )
-
-                Spacer(Modifier.width(14.dp))
-
-                Text(
-                    "Системные ресурсы",
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextColor
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            Row(Modifier.fillMaxWidth()) {
-
-                ResourceItem(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Outlined.Memory,
-                    title = "Оперативная память",
-                    value = formatBytes(data.ramTotal),
-                    subtitle = "Всего",
-                    onClick = onRamClick
-                )
-
-                VerticalDividerLine()
-
-                ResourceItem(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Outlined.Storage,
-                    title = "Накопитель",
-                    value = formatBytes(data.storageTotal),
-                    subtitle = "Всего",
-                    onClick = onStorageClick
-                )
-            }
-
-            HorizontalDivider(
-                color = DividerColor,
-                thickness = 1.dp
-            )
-
-            Row(Modifier.fillMaxWidth()) {
-
-                ResourceItem(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Outlined.Memory,
-                    title = "Процессор",
-                    value = "${data.cpuCores} ядер",
-                    subtitle = data.cpuArchitecture
-                )
-
-                VerticalDividerLine()
-
-                val hot =
-                    data.thermal.contains("Сильный") ||
-                    data.thermal.contains("Критический") ||
-                    data.thermal.contains("Аварийный") ||
-                    data.thermal == "Перегрев"
-
-                ResourceItem(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Outlined.Thermostat,
-                    title = "Нагрев системы",
-                    value = data.thermal,
-                    subtitle = "Тепловое состояние",
-                    valueColor = if (hot) RedColor else GreenColor
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun VerticalDividerLine() {
-    Box(
-        modifier = Modifier
-            .width(1.dp)
-            .height(88.dp)
-            .background(DividerColor)
-    )
-}
-
-@Composable
-fun ResourceItem(
-    modifier: Modifier = Modifier,
-    icon: ImageVector,
-    title: String,
-    value: String,
-    subtitle: String,
-    valueColor: Color = TextColor,
-    onClick: (() -> Unit)? = null
-) {
-    Row(
-        modifier = modifier
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable { onClick() }
-                } else Modifier
-            )
-            .padding(horizontal = 4.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = BlueColor,
-            modifier = Modifier.size(28.dp)
-        )
-
-        Spacer(Modifier.width(7.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                title,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = TextColor,
-                lineHeight = 15.sp
-            )
-
-            Text(
-                value,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = valueColor,
-                maxLines = 1,
-                softWrap = false
-            )
-
-            Text(
-                subtitle,
-                fontSize = 10.sp,
-                color = SecondaryText,
-                lineHeight = 14.sp
-            )
-        }
-    }
-}
-
-// Состояние аккумулятора
-
-@Composable
-fun BatteryStatusCard(data: DeviceData) {
-
-    val batteryColor = when {
-        data.battery < 20 -> RedColor
-        data.battery <= 50 -> YellowColor
-        else -> GreenColor
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = CardShape,
-        colors = CardDefaults.cardColors(
-            containerColor = CardColor
-        ),
-        elevation = CardDefaults.cardElevation(2.dp)
-    ) {
-        Column(Modifier.padding(16.dp)) {
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Outlined.BatteryFull,
-                    contentDescription = null,
-                    tint = BlueColor,
-                    modifier = Modifier.size(29.dp)
+                    Icons.Outlined.BatteryStd,
+                    null,
+                    tint = Green,
+                    modifier = Modifier.size(38.dp)
                 )
 
                 Spacer(Modifier.width(12.dp))
 
-                Text(
-                    "Состояние аккумулятора",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextColor,
-                    maxLines = 1
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(40.dp)
+                        .background(Line)
                 )
+
+                Spacer(Modifier.width(12.dp))
+
+                Column(Modifier.weight(1f)) {
+                    Txt("Заряд", 16, true)
+                    Txt("Уровень заряда", 12)
+                }
+
+                Meter(
+                    d.battery,
+                    bc,
+                    Modifier.weight(1f)
+                )
+
+                Spacer(Modifier.width(8.dp))
+
+                Txt("${d.battery}%", 20, true, bc)
             }
 
-            Spacer(Modifier.height(14.dp))
+            Rule()
 
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Outlined.BatteryChargingFull,
-                        contentDescription = null,
-                        tint = BlueColor,
-                        modifier = Modifier.size(29.dp)
-                    )
+                Icon(
+                    Icons.Outlined.DeviceThermostat,
+                    null,
+                    tint = Green,
+                    modifier = Modifier.size(38.dp)
+                )
 
-                    Spacer(Modifier.width(7.dp))
+                Spacer(Modifier.width(12.dp))
 
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "Заряд",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextColor
-                        )
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(40.dp)
+                        .background(Line)
+                )
 
-                        Text(
-                            "${data.battery}%",
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = batteryColor
-                        )
+                Spacer(Modifier.width(12.dp))
 
-                        Text(
-                            "Уровень заряда",
-                            fontSize = 10.sp,
-                            color = SecondaryText
-                        )
-                    }
+                Column(Modifier.weight(1f)) {
+                    Txt("Температура", 16, true)
+                    Txt("Текущая температура", 12)
                 }
 
-                VerticalDividerLine()
+                Txt(
+                    String.format("%.1f °C", d.batteryTemp),
+                    20,
+                    true,
+                    if (d.batteryTemp >= 45) Red else Navy
+                )
+            }
 
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Outlined.Thermostat,
-                        contentDescription = null,
-                        tint = BlueColor,
-                        modifier = Modifier.size(29.dp)
-                    )
+            Rule()
 
-                    Spacer(Modifier.width(7.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Outlined.Schedule,
+                    null,
+                    tint = Green,
+                    modifier = Modifier.size(38.dp)
+                )
 
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "Температура",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextColor,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                Spacer(Modifier.width(12.dp))
 
-                        Text(
-                            String.format("%.1f °C", data.batteryTemp),
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextColor,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(40.dp)
+                        .background(Line)
+                )
 
-                        Text(
-                            "Текущая температура",
-                            fontSize = 10.sp,
-                            color = SecondaryText,
-                            lineHeight = 14.sp
-                        )
-                    }
+                Spacer(Modifier.width(12.dp))
+
+                Column(Modifier.weight(1f)) {
+                    Txt("Время работы", 16, true)
+                    Txt("С момента последней загрузки", 12)
                 }
+
+                Txt(d.uptime, 19, true)
             }
         }
-    }
-}
 
-// VPN
-
-@Composable
-fun VpnCard(
-    data: DeviceData,
-    networkIp: NetworkIpInfo
-) {
-
-    val context = LocalContext.current
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = CardShape,
-        colors = CardDefaults.cardColors(
-            containerColor = CardColor
-        ),
-        elevation = CardDefaults.cardElevation(2.dp)
-    ) {
-
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Panel(
+            "Интернет",
+            Icons.Outlined.Wifi,
+            PurpleBg
         ) {
-
-            Icon(
-                Icons.Outlined.VpnKey,
-                contentDescription = null,
-                tint = BlueColor,
-                modifier = Modifier.size(48.dp)
+            NetRow(
+                Icons.Outlined.SignalCellularAlt,
+                "Мобильный интернет",
+                if (n.mobile) n.mobileOperator else "Оператор не определён",
+                n.mobile,
+                n.mDown,
+                n.mUp,
+                n.mDownloaded
             )
 
-            Spacer(Modifier.width(14.dp))
+            NetRow(
+                Icons.Outlined.Wifi,
+                "Wi-Fi",
+                if (n.wifi) n.wifiName else "Сеть не определена",
+                n.wifi,
+                n.wDown,
+                n.wUp,
+                n.wDownloaded
+            )
 
-            Column(Modifier.weight(1f)) {
-
-                Text(
-                    "VPN сеть",
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextColor
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Outlined.VpnKey,
+                    null,
+                    tint = Blue,
+                    modifier = Modifier.size(37.dp)
                 )
 
-                if (data.vpn) {
+                Spacer(Modifier.width(12.dp))
 
-                    Text(
-                        "IP адрес: ${networkIp.vpnIp}",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextColor
-                    )
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(38.dp)
+                        .background(Line)
+                )
 
-                    Text(
-                        "Страна VPN: ${networkIp.vpnCountry}",
-                        fontSize = 12.sp,
-                        color = SecondaryText
-                    )
+                Spacer(Modifier.width(12.dp))
 
-                } else {
-
-                    Text(
-                        "VPN не подключен",
-                        fontSize = 12.sp,
-                        color = SecondaryText
-                    )
+                Column(Modifier.weight(1f)) {
+                    Txt("VPN сеть", 15, true)
+                    Txt("Статус подключения", 12)
                 }
+
+                StatusPill(d.vpn)
             }
 
-            Spacer(Modifier.width(6.dp))
+            Rule()
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-
-                Text(
-                    if (data.vpn) "Подключен" else "Не подключен",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (data.vpn) GreenColor else GrayColor
-                )
-
-                Spacer(Modifier.height(6.dp))
-
-                OutlinedButton(
-                    onClick = {
-                        copyIp(context, networkIp.vpnIp)
-                    },
-                    enabled = data.vpn &&
-                            networkIp.vpnIp != "Недоступно" &&
-                            networkIp.vpnIp != "Определение...",
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(
-                        horizontal = 10.dp,
-                        vertical = 5.dp
+                Icon(Icons.Outlined.Language, null, tint = Blue, modifier = Modifier.size(37.dp))
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.width(1.dp).height(42.dp).background(Line))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Txt("IP адрес", 15, true)
+                    Text(
+                        if (d.vpn) ip.ip else "IP устройства скрыт",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Navy,
+                        fontFamily = FontRegular,
+                        maxLines = 1,
+                        softWrap = false
                     )
+                }
+                Spacer(Modifier.width(6.dp))
+                OutlinedButton(
+                    onClick = { copy(c, ip.ip) },
+                    enabled = d.vpn && ip.ip != "Недоступно" && ip.ip != "Определение...",
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .defaultMinSize(minWidth = 0.dp, minHeight = 0.dp)
                 ) {
-
                     Icon(
                         Icons.Outlined.ContentCopy,
                         contentDescription = null,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp),
+                        tint = Blue
                     )
-
-                    Spacer(Modifier.width(5.dp))
-
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        "Копировать IP",
-                        fontSize = 11.sp
+                        "Копировать",
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        color = Navy,
+                        fontFamily = FontRegular
                     )
                 }
             }
-        }
-    }
-}
+            Rule()
 
-// Интернет
-
-@Composable
-fun NetworkSpeedCard(data: NetworkSpeedData) {
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = CardShape,
-        colors = CardDefaults.cardColors(
-            containerColor = CardColor
-        ),
-        elevation = CardDefaults.cardElevation(2.dp)
-    ) {
-
-        Column(Modifier.padding(16.dp)) {
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Icon(
-                    Icons.Outlined.Public,
-                    contentDescription = null,
-                    tint = BlueColor,
-                    modifier = Modifier.size(34.dp)
+                    Icons.Outlined.LocationOn,
+                    null,
+                    tint = Blue,
+                    modifier = Modifier.size(37.dp)
                 )
 
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
 
-                Text(
-                    "Интернет",
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextColor
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(38.dp)
+                        .background(Line)
+                )
+
+                Spacer(Modifier.width(12.dp))
+
+                Column(Modifier.weight(1f)) {
+                    Txt("Страна VPN", 15, true)
+                    Txt("Расположение сервера", 12)
+                }
+
+                Txt(
+                    if (d.vpn) ip.country else "—",
+                    17,
+                    true
                 )
             }
+        }
 
-            Spacer(Modifier.height(14.dp))
+        Panel(
+            "О программе",
+            Icons.Outlined.Info,
+            GrayBg
+        ) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = maxWidth < 390.dp
+                if (compact) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        androidx.compose.foundation.Image(
+                            painter = painterResource(R.drawable.android_doctor_icon),
+                            contentDescription = "Иконка Android Doctor",
+                            modifier = Modifier.size(76.dp)
+                        )
+                        Spacer(Modifier.height(5.dp))
+                        Txt("Android Doctor", 18, true)
+                        Text(
+                            "Диагностика и оптимизация Android-устройств",
+                            fontSize = 12.sp,
+                            lineHeight = 15.sp,
+                            color = Navy,
+                            fontFamily = FontRegular,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(0.9f)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Rule()
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                            AboutLine(Icons.Outlined.Sell, "Версия:", "1.5")
+                            AboutLine(Icons.Outlined.CalendarMonth, "Дата обновления:", "31.12.2026")
+                            AboutLine(Icons.Outlined.PersonOutline, "Разработчик:", "Dmitry Pakhomov")
+                            AboutLine(Icons.Outlined.AssignmentTurnedIn, "Тестировщик:", "Dmitry Zaytsev")
+                        }
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            Modifier.weight(1f).padding(5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            androidx.compose.foundation.Image(
+                                painter = painterResource(R.drawable.android_doctor_icon),
+                                contentDescription = "Иконка Android Doctor",
+                                modifier = Modifier.size(76.dp)
+                            )
+                            Txt("Android Doctor", 18, true)
+                            Text(
+                                "Диагностика и оптимизация Android-устройств",
+                                fontSize = 12.sp,
+                                lineHeight = 15.sp,
+                                color = Navy,
+                                fontFamily = FontRegular,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        Box(Modifier.width(1.dp).height(130.dp).background(Line))
+                        Column(Modifier.weight(1.4f).padding(start = 12.dp)) {
+                            AboutLine(Icons.Outlined.Sell, "Версия:", "1.5")
+                            AboutLine(Icons.Outlined.CalendarMonth, "Дата обновления:", "31.12.2026")
+                            AboutLine(Icons.Outlined.PersonOutline, "Разработчик:", "Dmitry Pakhomov")
+                            AboutLine(Icons.Outlined.AssignmentTurnedIn, "Тестировщик:", "Dmitry Zaytsev")
+                        }
+                    }
+                }
+            }
+        }
 
-            Row(Modifier.fillMaxWidth()) {
+        if (issues.isNotEmpty()) {
+            Txt("Результат диагностики", 18, true)
 
-                InternetTypeColumn(
-                    modifier = Modifier.weight(1f),
-                    title = "Мобильный интернет",
-                    connected = data.mobileConnected,
-                    download = data.mobileDownload,
-                    upload = data.mobileUpload,
-                    downloaded = data.mobileDownloaded,
-                    icon = Icons.Outlined.SignalCellularAlt
-                )
-
-                VerticalDividerLine()
-
-                InternetTypeColumn(
-                    modifier = Modifier.weight(1f),
-                    title = "Wi-Fi",
-                    connected = data.wifiConnected,
-                    download = data.wifiDownload,
-                    upload = data.wifiUpload,
-                    downloaded = data.wifiDownloaded,
-                    icon = Icons.Outlined.Wifi
-                )
+            issues.forEach {
+                Txt("• $it", 14, true, Yellow)
             }
         }
     }
 }
 
 @Composable
-fun InternetTypeColumn(
-    modifier: Modifier = Modifier,
-    title: String,
-    connected: Boolean,
-    download: Double,
-    upload: Double,
-    downloaded: Long,
-    icon: ImageVector
-) {
-
-    Column(
-        modifier = modifier.padding(horizontal = 6.dp)
-    ) {
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = BlueColor,
-                modifier = Modifier.size(30.dp)
+private fun StatusPill(on: Boolean) {
+    Box(
+        Modifier
+            .background(
+                if (on) GoodBg else Color(0xFFE7EBF0),
+                RoundedCornerShape(20.dp)
             )
+            .padding(
+                horizontal = 14.dp,
+                vertical = 6.dp
+            )
+    ) {
+        Txt(
+            if (on) "● Подключен" else "● Не подключен",
+            13,
+            true,
+            if (on) Green else Color.Gray
+        )
+    }
+}
 
-            Spacer(Modifier.width(8.dp))
+@Composable
+private fun NetRow(
+    icon: ImageVector,
+    title: String,
+    sub: String,
+    connected: Boolean,
+    down: Double,
+    up: Double,
+    downloaded: Long
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = Blue, modifier = Modifier.size(35.dp))
+        Spacer(Modifier.width(9.dp))
+        Box(Modifier.width(1.dp).height(48.dp).background(Line))
+        Spacer(Modifier.width(9.dp))
 
-            Column {
-                Text(
-                    title,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextColor
-                )
-
-                Text(
-                    if (connected) "Подключено" else "Отключено",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (connected) GreenColor else GrayColor
-                )
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                color = Navy, fontFamily = FontRegular, maxLines = 1, softWrap = false)
+            Text(sub, fontSize = 11.sp, lineHeight = 14.sp,
+                color = Navy, fontFamily = FontRegular, maxLines = 2)
+            Text(
+                if (connected) "● Подключено" else "● Отключено",
+                fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                color = if (connected) Green else Color.Gray,
+                fontFamily = FontRegular, maxLines = 1, softWrap = false
+            )
+            if (connected) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("↓ ${speed(down)}", modifier = Modifier.weight(1f),
+                        fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Navy,
+                        fontFamily = FontRegular, maxLines = 1, softWrap = false)
+                    Text("↑ ${speed(up)}", modifier = Modifier.weight(1f),
+                        fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Navy,
+                        fontFamily = FontRegular, maxLines = 1, softWrap = false)
+                }
+            } else {
+                Text("Скорость недоступна", fontSize = 10.sp, color = Color.Gray,
+                    fontFamily = FontRegular, maxLines = 1, softWrap = false)
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-
-        if (connected) {
-
-            Text(
-                "↓ ${formatSpeed(download)}",
-                fontSize = 12.sp,
-                color = TextColor
-            )
-
-            Text(
-                "↑ ${formatSpeed(upload)}",
-                fontSize = 12.sp,
-                color = TextColor
-            )
-
-        } else {
-
-            Text(
-                "Скорость недоступна",
-                fontSize = 11.sp,
-                color = GrayColor
-            )
+        Spacer(Modifier.width(5.dp))
+        Column(
+            modifier = Modifier.widthIn(min = 54.dp, max = 68.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(Icons.Outlined.Download, null, tint = Blue, modifier = Modifier.size(20.dp))
+            Text(if (connected) traffic(downloaded) else "—", fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, color = Navy, fontFamily = FontRegular,
+                maxLines = 1, softWrap = false)
         }
+    }
+    Rule()
+}
 
-        Spacer(Modifier.height(8.dp))
-
-        HorizontalDivider(
-            color = DividerColor,
-            thickness = 1.dp
+@Composable
+private fun AboutLine(
+    icon: ImageVector,
+    label: String,
+    value: String
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            icon,
+            null,
+            tint = Blue,
+            modifier = Modifier.size(26.dp)
         )
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.width(8.dp))
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-
-            Icon(
-                Icons.Outlined.Download,
-                contentDescription = null,
-                tint = BlueColor,
-                modifier = Modifier.size(20.dp)
-            )
-
-            Spacer(Modifier.width(6.dp))
-
-            Column {
-                Text(
-                    "Скачано:",
-                    fontSize = 11.sp,
-                    color = SecondaryText
-                )
-
-                Text(
-                    if (connected) {
-                        formatTrafficBytes(downloaded)
-                    } else {
-                        "Недоступно"
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextColor
-                )
-            }
+        Column {
+            Txt("$label $value", 12, true)
         }
     }
-}
 
-// Информационная карточка
-
-@Composable
-fun InfoCard(
-    title: String,
-    value: String,
-    subtitle: String,
-    icon: ImageVector,
-    color: Color,
-    valueColor: Color = TextColor
-) {
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = CardShape,
-        colors = CardDefaults.cardColors(
-            containerColor = CardColor
-        ),
-        elevation = CardDefaults.cardElevation(2.dp)
-    ) {
-
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = color,
-                modifier = Modifier.size(36.dp)
-            )
-
-            Spacer(Modifier.width(14.dp))
-
-            Column(Modifier.weight(1f)) {
-
-                Text(
-                    title,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextColor
-                )
-
-                if (value.isNotEmpty()) {
-                    Text(
-                        value,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = valueColor
-                    )
-                }
-
-                if (subtitle.isNotEmpty()) {
-                    Text(
-                        subtitle,
-                        fontSize = 12.sp,
-                        color = SecondaryText
-                    )
-                }
-            }
-        }
-    }
-}
-
-// Подробная информация
-
-@Composable
-fun MonitorScreen(
-    title: String,
-    data: DeviceData,
-    onBack: () -> Unit
-) {
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BackgroundColor)
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-    ) {
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-
-            IconButton(onClick = onBack) {
-                Icon(
-                    Icons.Outlined.ArrowBack,
-                    contentDescription = "Назад",
-                    tint = TextColor
-                )
-            }
-
-            Text(
-                title,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = TextColor
-            )
-        }
-
-        Spacer(Modifier.height(18.dp))
-
-        if (title == "Оперативная память") {
-
-            InfoCard(
-                title = "Всего RAM",
-                value = formatBytes(data.ramTotal),
-                subtitle = "Общий объём оперативной памяти",
-                icon = Icons.Outlined.Memory,
-                color = BlueColor
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            InfoCard(
-                title = "Используется",
-                value = formatBytes(data.ramUsed),
-                subtitle = "Занятая оперативная память",
-                icon = Icons.Outlined.Memory,
-                color = BlueColor
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            InfoCard(
-                title = "Свободно",
-                value = formatBytes(data.ramFree),
-                subtitle = "Доступная оперативная память",
-                icon = Icons.Outlined.Memory,
-                color = GreenColor
-            )
-
-        } else {
-
-            InfoCard(
-                title = "Всего",
-                value = formatBytes(data.storageTotal),
-                subtitle = "Общий объём накопителя",
-                icon = Icons.Outlined.Storage,
-                color = BlueColor
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            InfoCard(
-                title = "Занято",
-                value = formatBytes(data.storageUsed),
-                subtitle = "Использованное пространство",
-                icon = Icons.Outlined.Storage,
-                color = YellowColor
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            InfoCard(
-                title = "Свободно",
-                value = formatBytes(data.storageFree),
-                subtitle = "Доступное пространство",
-                icon = Icons.Outlined.Storage,
-                color = GreenColor
-            )
-        }
-    }
+    Rule()
 }
